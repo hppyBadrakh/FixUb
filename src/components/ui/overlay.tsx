@@ -1,11 +1,23 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { IconButton } from "./button";
 
-/** Moves focus into the overlay on open, closes on Escape, returns focus to the trigger on close. */
+/**
+ * Overlays are drawn at the end of <body>, not where they are declared. A parent with
+ * `backdrop-filter`, `transform` or `filter` (the sticky header has a blur) makes `position:
+ * fixed` relative to that parent, so a menu declared in the header covered only the header.
+ * They only open after a click, so `document` always exists here.
+ */
+const toBody = (node: React.ReactNode) => createPortal(node, document.body);
+
+/**
+ * Moves focus into the overlay on open, closes on Escape, returns focus to the trigger on close,
+ * and stops the page behind from scrolling while it is open.
+ */
 function useOverlayFocus(open: boolean, onClose: () => void, initial?: React.RefObject<HTMLElement | null>) {
   const box = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -14,6 +26,8 @@ function useOverlayFocus(open: boolean, onClose: () => void, initial?: React.Ref
   }, [onClose]);
   useEffect(() => {
     if (!open) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const trigger = document.activeElement as HTMLElement | null;
     const target = initial?.current ?? box.current?.querySelector<HTMLElement>("[data-autofocus]") ?? box.current;
     target?.focus();
@@ -38,6 +52,7 @@ function useOverlayFocus(open: boolean, onClose: () => void, initial?: React.Ref
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
       trigger?.focus?.();
     };
   }, [open, initial]);
@@ -62,7 +77,7 @@ export function Dialog({
   const id = useId();
   const box = useOverlayFocus(open, onClose, initialFocus);
   if (!open) return null;
-  return (
+  return toBody(
     <div className="fixed inset-0 z-50 grid place-items-center p-4">
       <div className="absolute inset-0 bg-[var(--scrim)] fx-reveal" onClick={onClose} aria-hidden />
       <div
@@ -79,7 +94,7 @@ export function Dialog({
         {children && <div className="mt-2 text-body text-ink-muted">{children}</div>}
         {actions && <div className="mt-6 flex flex-wrap justify-end gap-2">{actions}</div>}
       </div>
-    </div>
+    </div>,
   );
 }
 
@@ -100,7 +115,7 @@ export function Sheet({
   const id = useId();
   const box = useOverlayFocus(open, onClose);
   if (!open) return null;
-  return (
+  return toBody(
     <div className="fixed inset-0 z-30 flex items-end justify-center md:items-center md:p-6">
       <div className="absolute inset-0 bg-[var(--scrim)] fx-reveal" onClick={onClose} aria-hidden />
       <div
@@ -120,10 +135,10 @@ export function Sheet({
           </h2>
           <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className={cn("overflow-y-auto px-5 py-4", !footer && "pb-[calc(16px+env(safe-area-inset-bottom))]")}>{children}</div>
         {footer && <div className="border-t border-line px-5 py-3 pb-[calc(12px+env(safe-area-inset-bottom))]">{footer}</div>}
       </div>
-    </div>
+    </div>,
   );
 }
 

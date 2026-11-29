@@ -30,3 +30,29 @@ for (const lang of ["mn", "en"] as const) {
     await context.close();
   });
 }
+
+test("the phone menu opens over the page, with every link reachable", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  await context.addInitScript(() => window.localStorage.setItem("fixub-lang", "en"));
+  const page = await context.newPage();
+  await signInAs(page, "admin");
+  await page.goto("/statistics");
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Menu" });
+  await expect(menu).toBeVisible();
+  // It must cover far more than the 56 px header it is declared in (it once rendered inside it).
+  expect((await menu.boundingBox())!.height).toBeGreaterThan(300);
+  await expect(menu.getByRole("link", { name: "Statistics" })).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  await menu.getByRole("link", { name: "My reports" }).click();
+  await expect(page).toHaveURL(/\/my-reports$/);
+  await expect(menu).toBeHidden();
+
+  // The console's own menu, likewise.
+  await page.goto("/admin");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("dialog", { name: "Menu" }).getByRole("link", { name: "Users" })).toBeVisible();
+  await context.close();
+});
