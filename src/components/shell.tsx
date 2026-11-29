@@ -89,14 +89,96 @@ const publicNav = [
   { href: "/my-reports", mn: "Миний мэдээлэл", en: "My reports", icon: ClipboardList },
 ];
 
+const isActive = (pathname: string, href: string, exact?: boolean) =>
+  href === "/" || exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+
+/** A round badge with the first letter of the person's last name, as in the sample-user list. */
+function Avatar({ name }: { name: string }) {
+  return (
+    <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-label font-[700] text-brand">
+      {name.trim().split(/\s+/).pop()?.[0]?.toUpperCase() ?? "?"}
+    </span>
+  );
+}
+
+/** One row of a phone menu: icon, label, optional count; marked when it is the current page. */
+function MenuLink({
+  href,
+  icon: Icon,
+  label,
+  active,
+  count,
+  onNavigate,
+}: {
+  href: string;
+  icon: LucideIcon;
+  label: string;
+  active: boolean;
+  count?: number;
+  onNavigate: () => void;
+}) {
+  return (
+    <Link
+      href={href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-12 items-center gap-3 rounded-sm px-3 text-label font-[550]",
+        active ? "bg-brand-soft text-brand" : "text-ink hover:bg-surface-sunken",
+      )}
+    >
+      <Icon aria-hidden className={cn("size-5", active ? "text-brand" : "text-ink-muted")} strokeWidth={1.75} />
+      <span className="flex-1">{label}</span>
+      {!!count && <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-caption font-[650] tnum text-ink-muted">{count}</span>}
+    </Link>
+  );
+}
+
+/** Language and theme, each with a visible label (in the menus the icon alone says too little). */
+function MenuSettings() {
+  const { t } = useT();
+  return (
+    <div className="space-y-1">
+      <div className="flex h-12 items-center justify-between gap-3 px-3">
+        <span className="text-label font-[550] text-ink-muted">{t("Хэл", "Language")}</span>
+        <LangToggle />
+      </div>
+      <div className="flex h-12 items-center justify-between gap-3 px-3">
+        <span className="text-label font-[550] text-ink-muted">{t("Өнгө", "Appearance")}</span>
+        <ThemeToggle />
+      </div>
+    </div>
+  );
+}
+
+/** Privacy and terms, at the foot of the menus. */
+function MenuLegal({ onNavigate }: { onNavigate: () => void }) {
+  const { t } = useT();
+  return (
+    <p className="px-3 text-small text-ink-subtle">
+      <Link href="/privacy" onClick={onNavigate} className="underline-offset-2 hover:text-ink hover:underline">
+        {t("Нууцлал", "Privacy")}
+      </Link>
+      <span aria-hidden className="mx-2">
+        ·
+      </span>
+      <Link href="/terms" onClick={onNavigate} className="underline-offset-2 hover:text-ink hover:underline">
+        {t("Үйлчилгээний нөхцөл", "Terms of use")}
+      </Link>
+    </p>
+  );
+}
+
 export function AppHeader() {
   const pathname = usePathname();
   const { t, pick } = useT();
-  const { user, signOut } = useStore();
+  const { user, server, signOut } = useStore();
   const [menu, setMenu] = useState(false);
   const router = useRouter();
   if (pathname === "/reports/new") return null;
   const consoleLink = consoleHref(user?.role);
+  const close = () => setMenu(false);
+  const signInHref = pathname === "/" || pathname === "/login" ? "/login" : `/login?next=${encodeURIComponent(pathname)}`;
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
       <div className="mx-auto flex h-14 max-w-[1200px] items-center gap-2 px-4 md:h-16 md:px-6">
@@ -105,7 +187,7 @@ export function AppHeader() {
         </Link>
         <nav aria-label={t("Үндсэн цэс", "Main")} className="hidden items-center gap-1 lg:flex">
           {publicNav.map((n) => {
-            const active = n.href === "/" ? pathname === "/" : pathname.startsWith(n.href);
+            const active = isActive(pathname, n.href);
             return (
               <Link
                 key={n.href}
@@ -127,7 +209,10 @@ export function AppHeader() {
           )}
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
-          <LangToggle />
+          {/* On a phone the menu carries language and theme, which leaves room for the bell. */}
+          <span className="hidden sm:inline-flex">
+            <LangToggle />
+          </span>
           <span className="hidden sm:inline-flex">
             <ThemeToggle />
           </span>
@@ -135,7 +220,7 @@ export function AppHeader() {
             <Link
               href="/login"
               className="hidden items-center gap-1.5 rounded-sm px-2.5 py-2 text-label font-[550] text-ink hover:bg-surface-sunken lg:inline-flex"
-              title={t("Дүр солих", "Switch role")}
+              title={server.demoLogin ? t("Дүр солих", "Switch role") : t("Бүртгэл", "Account")}
             >
               <UserIcon aria-hidden className="size-5" strokeWidth={1.75} />
               <span className="max-w-[10rem] truncate">{user.name}</span>
@@ -149,62 +234,76 @@ export function AppHeader() {
             </span>
           )}
           <NotificationBell />
-          {/* On a phone the tab bar carries Report; the header keeps it for larger screens. */}
-          <span className="hidden lg:inline-flex">
+          {/* Below 768 px the tab bar carries Report; from there on the header does. */}
+          <span className="hidden md:inline-flex">
             <ButtonLink href="/reports/new" variant="primary" icon={Plus}>
               {t("Мэдээлэх", "Report")}
             </ButtonLink>
           </span>
           <span className="inline-flex lg:hidden">
-            <IconButton icon={Menu} label={t("Цэс", "Menu")} onClick={() => setMenu(true)} />
+            <IconButton icon={Menu} label={t("Цэс", "Menu")} aria-expanded={menu} aria-haspopup="dialog" onClick={() => setMenu(true)} />
           </span>
         </div>
       </div>
-      <Sheet open={menu} title={t("Цэс", "Menu")} onClose={() => setMenu(false)}>
-        <nav className="flex flex-col gap-1" aria-label={t("Үндсэн цэс", "Main")}>
-          {[...publicNav, ...(consoleLink ? [{ href: consoleLink, mn: "Удирдлагын хэсэг", en: "Console", icon: LayoutDashboard }] : [])].map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              onClick={() => setMenu(false)}
-              className="flex h-12 items-center gap-3 rounded-sm px-3 text-label font-[550] hover:bg-surface-sunken"
-            >
-              <n.icon aria-hidden className="size-5 text-ink-muted" strokeWidth={1.75} />
-              {t(n.mn, n.en)}
-            </Link>
-          ))}
-        </nav>
-        <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
-          <LangToggle />
-          <ThemeToggle />
-        </div>
-        <div className="mt-4 border-t border-line pt-4">
-          {user ? (
-            <>
-              <p className="text-label font-[600]">{user.name}</p>
-              <p className="text-small text-ink-subtle">{pick(ROLE_LABEL[user.role])}</p>
-              <div className="mt-3 flex gap-2">
-                <ButtonLink href="/login" onClick={() => setMenu(false)}>
+      <Sheet
+        open={menu}
+        title={t("Цэс", "Menu")}
+        onClose={close}
+        footer={
+          user ? (
+            <div className="flex flex-wrap gap-2">
+              {server.demoLogin && (
+                <ButtonLink href="/login" className="flex-1" onClick={close}>
                   {t("Дүр солих", "Switch role")}
                 </ButtonLink>
-                <Button
-                  variant="quiet"
-                  icon={LogOut}
-                  onClick={() => {
-                    signOut();
-                    setMenu(false);
-                    router.push("/");
-                  }}
-                >
-                  {t("Гарах", "Sign out")}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <ButtonLink href="/login" icon={LogIn} fullWidth onClick={() => setMenu(false)}>
+              )}
+              <Button
+                variant="quiet"
+                icon={LogOut}
+                className="flex-1"
+                onClick={async () => {
+                  close();
+                  await signOut();
+                  router.push("/");
+                }}
+              >
+                {t("Гарах", "Sign out")}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {user ? (
+          <div className="mb-3 flex items-center gap-3 rounded-md bg-surface-sunken px-3 py-3">
+            <Avatar name={user.name} />
+            <div className="min-w-0">
+              <p className="truncate text-label font-[650]">{user.name}</p>
+              <p className="truncate text-small text-ink-subtle">{pick(ROLE_LABEL[user.role])}</p>
+            </div>
+          </div>
+        ) : (
+          <div className="mb-3 rounded-md bg-surface-sunken p-3">
+            <p className="text-small text-ink-muted">
+              {t("Мэдээлэх, явцаа хянахын тулд нэвтэрнэ үү.", "Sign in to report problems and follow your reports.")}
+            </p>
+            <ButtonLink href={signInHref} variant="primary" icon={LogIn} fullWidth className="mt-3" onClick={close}>
               {t("Нэвтрэх", "Sign in")}
             </ButtonLink>
+          </div>
+        )}
+        <nav className="flex flex-col gap-0.5" aria-label={t("Үндсэн цэс", "Main")}>
+          {publicNav.map((n) => (
+            <MenuLink key={n.href} href={n.href} icon={n.icon} label={t(n.mn, n.en)} active={isActive(pathname, n.href)} onNavigate={close} />
+          ))}
+          {consoleLink && (
+            <MenuLink href={consoleLink} icon={LayoutDashboard} label={t("Удирдлагын хэсэг", "Console")} active={false} onNavigate={close} />
           )}
+        </nav>
+        <div className="mt-3 border-t border-line pt-3">
+          <MenuSettings />
+        </div>
+        <div className="mt-3 border-t border-line pt-4">
+          <MenuLegal onNavigate={close} />
         </div>
       </Sheet>
     </header>
@@ -259,7 +358,7 @@ export function MobileTabBar() {
 export function ConsoleShell({ area, children }: { area: "admin" | "staff"; children: React.ReactNode }) {
   const pathname = usePathname();
   const { t, pick } = useT();
-  const { ready, user, state, signOut } = useStore();
+  const { ready, user, server, state, signOut } = useStore();
   const router = useRouter();
   const [menu, setMenu] = useState(false);
 
@@ -330,6 +429,13 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
     </nav>
   );
 
+  const signOutAndLeave = async () => {
+    setMenu(false);
+    await signOut();
+    router.push("/");
+  };
+
+  /** Desktop sidebar footer: settings, who is signed in, and the account actions. */
   const footer = (
     <div className="space-y-3 border-t border-line pt-4">
       <div className="flex items-center justify-between">
@@ -346,21 +452,67 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
         </div>
       )}
       <div className="flex flex-wrap gap-1">
-        <ButtonLink href="/login" size="sm" variant="quiet">
-          {t("Дүр солих", "Switch role")}
-        </ButtonLink>
-        <Button
-          size="sm"
-          variant="quiet"
-          icon={LogOut}
-          onClick={() => {
-            signOut();
-            router.push("/");
-          }}
-        >
+        {server.demoLogin && (
+          <ButtonLink href="/login" size="sm" variant="quiet">
+            {t("Дүр солих", "Switch role")}
+          </ButtonLink>
+        )}
+        <Button size="sm" variant="quiet" icon={LogOut} onClick={signOutAndLeave}>
           {t("Гарах", "Sign out")}
         </Button>
       </div>
+    </div>
+  );
+
+  /** Phone menu: who is signed in, the pages, then settings; the account actions are pinned below. */
+  const close = () => setMenu(false);
+  const phoneMenu = (
+    <>
+      {user && (
+        <div className="mb-3 flex items-center gap-3 rounded-md bg-surface-sunken px-3 py-3">
+          <Avatar name={user.name} />
+          <div className="min-w-0">
+            <p className="truncate text-label font-[650]">{user.name}</p>
+            <p className="truncate text-small text-ink-subtle">
+              {pick(ROLE_LABEL[user.role])}
+              {area === "staff" && org ? ` · ${pick(org.name)}` : ""}
+            </p>
+          </div>
+        </div>
+      )}
+      <nav aria-label={t("Удирдлагын цэс", "Console")} className="flex flex-col gap-0.5">
+        {items.map((n) => (
+          <MenuLink
+            key={n.href}
+            href={n.href}
+            icon={n.icon}
+            label={t(n.mn, n.en)}
+            count={n.count}
+            active={isActive(pathname, n.href, n.exact)}
+            onNavigate={close}
+          />
+        ))}
+        <div className="my-2 border-t border-line" />
+        <MenuLink href="/" icon={Globe} label={t("Олон нийтийн газрын зураг", "Public map")} active={false} onNavigate={close} />
+      </nav>
+      <div className="mt-3 border-t border-line pt-3">
+        <MenuSettings />
+      </div>
+      <div className="mt-3 border-t border-line pt-4">
+        <MenuLegal onNavigate={close} />
+      </div>
+    </>
+  );
+  const phoneMenuFooter = (
+    <div className="flex flex-wrap gap-2">
+      {server.demoLogin && (
+        <ButtonLink href="/login" className="flex-1" onClick={close}>
+          {t("Дүр солих", "Switch role")}
+        </ButtonLink>
+      )}
+      <Button variant="quiet" icon={LogOut} className="flex-1" onClick={signOutAndLeave}>
+        {t("Гарах", "Sign out")}
+      </Button>
     </div>
   );
 
@@ -386,16 +538,16 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
         <Link href={area === "admin" ? "/admin" : "/staff"}>
           <Wordmark />
         </Link>
-        <span className="truncate text-small text-ink-muted">
+        <span className="min-w-0 truncate text-small text-ink-muted">
           · {area === "admin" ? t("Админ", "Admin") : org ? pick(org.name) : ""}
         </span>
-        <span className="ml-auto inline-flex">
-          <IconButton icon={Menu} label={t("Цэс", "Menu")} onClick={() => setMenu(true)} />
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1">
+          <NotificationBell />
+          <IconButton icon={Menu} label={t("Цэс", "Menu")} aria-expanded={menu} aria-haspopup="dialog" onClick={() => setMenu(true)} />
         </span>
       </div>
-      <Sheet open={menu} title={t("Цэс", "Menu")} onClose={() => setMenu(false)}>
-        {nav}
-        <div className="mt-4">{footer}</div>
+      <Sheet open={menu} title={t("Цэс", "Menu")} onClose={close} footer={user ? phoneMenuFooter : undefined}>
+        {phoneMenu}
       </Sheet>
       <main id="main" className="min-w-0">
         {!ready ? null : allowed ? (
