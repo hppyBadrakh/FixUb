@@ -7,11 +7,16 @@ export default function manifest(): MetadataRoute.Manifest {
     description:
       "Улаанбаатарын дэд бүтцийн асуудлыг мэдээлж, явцыг нь хянах платформ. Report and track public infrastructure problems in Ulaanbaatar.",
     lang: "mn",
+    // A stable identity: the app stays the same app if start_url ever changes.
+    id: "/",
+    categories: ["government", "utilities"],
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#ffffff",
-    theme_color: "#2c5aa8",
+    // Splash screen and window frame: the header colour, so there is no blue flash before the page paints.
+    // A manifest has one background, so dark-mode users still see this light one for a moment.
+    background_color: "#fbfcfc",
+    theme_color: "#fbfcfc",
     shortcuts: [
       {
         name: "Асуудал мэдээлэх",
