@@ -18,8 +18,19 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(OFFLINE_CACHE);
-      // `reload` skips the browser's HTTP cache, so a new version always stores a fresh copy.
-      await cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" })));
+      for (const url of PRECACHE) {
+        // `reload` skips the browser's HTTP cache, so a new version always stores a fresh copy.
+        const response = await fetch(url, { cache: "reload" });
+        if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+        // On Cloudflare, /offline.html redirects to /offline. A worker may not answer a page visit with
+        // a redirected response (the browser shows an error instead), so store a plain copy of it.
+        const plain = new Response(await response.blob(), {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+        await cache.put(url, plain);
+      }
       await self.skipWaiting();
     })(),
   );
