@@ -85,6 +85,8 @@ export const ACTIONS: Record<string, ActionRule> = {
 
   "account/acceptTerms": { allowed: ANY_ROLE, input: () => ({ version: CONSENT_VERSION }) },
   "account/markNotificationsRead": { allowed: ANY_ROLE, input: () => ({}) },
+  "account/subscribePush": { allowed: ANY_ROLE, input: (p) => ({ endpoint: `https://push.example.test/${p}`, p256dh: "B".repeat(87), auth: "A".repeat(22), lang: "mn" }) },
+  "account/unsubscribePush": { allowed: ANY_ROLE, input: (p) => ({ endpoint: `https://push.example.test/${p}` }) },
 
   /* ---- citizen side: any signed-in user ---- */
   "reports-citizen/createReport": {

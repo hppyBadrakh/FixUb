@@ -11,7 +11,7 @@ export const OPERATOR = {
   /** Set to true once a lawyer has reviewed src/components/pages/legal.tsx for Mongolian law. */
   reviewed: false,
   /** The date the texts last changed, shown on the pages. */
-  updated: "2026-11-23",
+  updated: "2026-11-30",
 } as const;
 
 export const legalTextsAreFinal = (): boolean => OPERATOR.reviewed && !!OPERATOR.name && !!OPERATOR.contactEmail;
