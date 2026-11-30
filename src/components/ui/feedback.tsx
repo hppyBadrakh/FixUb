@@ -77,19 +77,23 @@ export function EmptyState({
   children,
   action,
   className,
+  headingLevel,
 }: {
   icon: LucideIcon;
   title: string;
   children?: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
+  /** Set to 1 when this empty state is the whole page, so the page has a heading. Inside a page that already has one, leave it out: the title is then plain text. */
+  headingLevel?: 1;
 }) {
+  const Title = headingLevel === 1 ? "h1" : "p";
   return (
     <div className={cn("flex flex-col items-center px-6 py-10 text-center", className)}>
       <span className="grid size-12 place-items-center rounded-full bg-surface-sunken text-ink-muted">
         <Icon aria-hidden className="size-6" strokeWidth={1.5} />
       </span>
-      <p className="mt-4 text-title-3 font-[600]">{title}</p>
+      <Title className="mt-4 text-title-3 font-[600]">{title}</Title>
       {children && <p className="mt-1 max-w-[46ch] text-body text-ink-muted">{children}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
