@@ -7,6 +7,7 @@ import { CircleCheck, CircleX, ClipboardList, EyeOff, LogIn, Plus } from "lucide
 import { Button, ButtonLink } from "@/components/ui/button";
 import { EmptyState, PageSkeleton, SampleDataPill, useToast } from "@/components/ui/feedback";
 import { SegmentedControl } from "@/components/ui/form";
+import { PendingReports } from "@/components/pages/pending-reports";
 import { Card } from "@/components/ui/overlay";
 import { ReportCard } from "@/components/fixub/report-parts";
 import { StatusDot } from "@/components/fixub/status";
@@ -92,6 +93,8 @@ export function MyReports() {
       <p className="mt-1 text-small text-ink-muted">
         {user.name} · {t("Таны нэр олон нийтэд харагдахгүй.", "Your name is never shown publicly.")}
       </p>
+
+      <PendingReports />
 
       {needsAnswer.length > 0 && (
         <section className="mt-8" aria-labelledby="needs">

@@ -189,8 +189,15 @@ export function ReportMap({
       if (!map?.loaded()) setPhase((p) => (p === "loading" ? "error" : p));
     }, 15000);
     (async () => {
-      // In the browser this is MapLibre GL; see src/lib/map-library.ts.
-      const ml = (await import("@/lib/map-library")) as unknown as typeof import("maplibre-gl");
+      // In the browser this is MapLibre GL; see src/lib/map-library.ts. It is a separate download
+      // (about 1 MB), which fails with no connection: say so at once instead of after the timeout.
+      let ml: typeof import("maplibre-gl");
+      try {
+        ml = (await import("@/lib/map-library")) as unknown as typeof import("maplibre-gl");
+      } catch {
+        if (!cancelled) setPhase("error");
+        return;
+      }
       if (cancelled || !container.current) return;
       // Served from /public by scripts/copy-maplibre-worker.mjs; the bundler doesn't emit it.
       ml.setWorkerUrl(new URL("/vendor/maplibre-gl-worker.mjs", window.location.href).href);

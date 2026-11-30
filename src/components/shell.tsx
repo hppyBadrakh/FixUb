@@ -30,6 +30,7 @@ import { Wordmark } from "@/components/fixub/status";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/i18n";
 import { ROLE_LABEL } from "@/lib/meta";
+import { useOutbox } from "@/lib/outbox/provider";
 import { useStore } from "@/lib/store";
 import { OPEN_STATUSES } from "@/lib/meta";
 import type { Role } from "@/lib/types";
@@ -173,6 +174,7 @@ export function AppHeader() {
   const pathname = usePathname();
   const { t, pick } = useT();
   const { user, server, signOut } = useStore();
+  const { entries: waiting } = useOutbox();
   const [menu, setMenu] = useState(false);
   const router = useRouter();
   if (pathname === "/reports/new") return null;
@@ -199,6 +201,7 @@ export function AppHeader() {
                 )}
               >
                 {t(n.mn, n.en)}
+                {n.href === "/my-reports" && waiting.length > 0 && <WaitingCount n={waiting.length} />}
               </Link>
             );
           })}
@@ -310,9 +313,24 @@ export function AppHeader() {
   );
 }
 
+/** How many reports are saved on this phone and not sent yet. */
+function WaitingCount({ n, className }: { n: number; className?: string }) {
+  const { t } = useT();
+  return (
+    <span
+      className={cn("ml-1.5 inline-grid min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] font-[700] leading-5 text-on-brand tnum", className)}
+      title={t("Илгээгдэхийг хүлээж буй мэдээлэл", "Reports waiting to send")}
+    >
+      <span aria-hidden>{n}</span>
+      <span className="sr-only">{t(`${n} мэдээлэл илгээгдэхийг хүлээж байна`, `${n} waiting to send`)}</span>
+    </span>
+  );
+}
+
 export function MobileTabBar() {
   const pathname = usePathname();
   const { t } = useT();
+  const { entries: waiting } = useOutbox();
   if (pathname === "/reports/new") return null;
   const tabs: { href: string; mn: string; en: string; icon: LucideIcon; match: (p: string) => boolean; primary?: boolean }[] = [
     { href: "/", mn: "Зураг", en: "Map", icon: MapIcon, match: (p) => p === "/" },
@@ -341,7 +359,10 @@ export function MobileTabBar() {
                     : cn("h-[68px] flex-col gap-0.5 text-[12.5px]", active ? "text-brand" : "text-ink-subtle"),
                 )}
               >
-                <tab.icon aria-hidden className="size-5" strokeWidth={tab.primary ? 2 : 1.75} />
+                <span className="relative">
+                  <tab.icon aria-hidden className="size-5" strokeWidth={tab.primary ? 2 : 1.75} />
+                  {tab.href === "/my-reports" && waiting.length > 0 && <WaitingCount n={waiting.length} className="absolute -right-4 -top-2 ml-0" />}
+                </span>
                 {t(tab.mn, tab.en)}
               </Link>
             </li>

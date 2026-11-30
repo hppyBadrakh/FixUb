@@ -4,6 +4,7 @@ import { LangProvider } from "@/lib/i18n";
 import { FixubProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/feedback";
 import { RegisterServiceWorker } from "@/components/register-sw";
+import { OutboxProvider } from "@/lib/outbox/provider";
 import "./globals.css";
 
 const golos = Golos_Text({
@@ -50,7 +51,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </a>
         <LangProvider>
           <FixubProvider>
-            <ToastProvider>{children}</ToastProvider>
+            <ToastProvider>
+              <OutboxProvider>{children}</OutboxProvider>
+            </ToastProvider>
             <RegisterServiceWorker />
           </FixubProvider>
         </LangProvider>
