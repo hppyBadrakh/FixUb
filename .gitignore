@@ -55,3 +55,6 @@ next-env.d.ts
 # Excel lock files
 ~$*
 .neon
+
+# container load-test results (scripts/traffic/container_matrix.py)
+/loadtest-results/

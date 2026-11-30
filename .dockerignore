@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+.github
+test-results
+playwright-report
+*.xlsx
+.env*
+.dev.vars
+.open-next
+.wrangler

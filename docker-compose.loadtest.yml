@@ -1,0 +1,32 @@
+# Adds the app, with CPU / memory limits, to the database services of docker-compose.yml:
+#
+#   APP_CPUS=0.5 APP_MEM=512m docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up -d --build
+#
+# scripts/traffic/container_matrix.py drives this for you, one limit after another.
+# The app talks to Postgres over the compose network (db:5432 through ws-proxy), not the
+# host ports. DEMO_LOGIN is on so the simulator can sign in as the sample users.
+name: fixub-loadtest
+services:
+  app:
+    build: .
+    image: fixub-app:loadtest
+    depends_on:
+      db:
+        condition: service_healthy
+      ws-proxy:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://fixub:fixub@db:5432/fixub
+      DATABASE_WS_PROXY: ws-proxy:80/v1
+      BETTER_AUTH_SECRET: loadtest-only-secret-loadtest-only-secret
+      BETTER_AUTH_URL: http://localhost:${APP_PORT:-3000}
+      DEMO_LOGIN: "true"
+      NODE_OPTIONS: ${APP_NODE_OPTIONS:-}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    cpus: ${APP_CPUS:-1}
+    mem_limit: ${APP_MEM:-512m}
+    # Same value as mem_limit: no swap, so running out of memory shows up as an OOM kill
+    # instead of silently getting slow.
+    memswap_limit: ${APP_MEM:-512m}
+    restart: "no"

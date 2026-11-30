@@ -388,6 +388,23 @@ def final_report(m: Metrics, wall: float, sim_hours: float) -> float:
     return m.errors / max(m.total, 1)
 
 
+def write_summary(path: str, m: Metrics, wall: float, cfg, err_rate: float) -> None:
+    allv = [x for v in m.lat.values() for x in v]
+    out = {
+        "base": cfg.base, "seed": cfg.seed, "speedup": cfg.speedup, "sim_hours": cfg.sim_hours,
+        "daily_sessions": cfg.daily_sessions, "randomize": cfg.randomize, "wall_seconds": round(wall, 1),
+        "requests": m.total, "errors": m.errors, "error_rate": err_rate, "rate_limited": m.rate_limited,
+        "sessions_started": m.sessions_started, "sessions_done": m.sessions_done, "dropped": m.dropped,
+        "req_per_s": m.total / max(wall, 1e-9),
+        "p50": pct(allv, 50), "p95": pct(allv, 95), "p99": pct(allv, 99), "max": max(allv, default=0),
+        "endpoints": {k: {"n": len(v), "p50": pct(v, 50), "p95": pct(v, 95), "p99": pct(v, 99),
+                          "codes": dict(m.codes[k])} for k, v in m.lat.items()},
+        "hours": {str(h): {"n": len(v), "p95": pct(v, 95), "errors": m.hour_err[h]} for h, v in sorted(m.hour_lat.items())},
+    }
+    with open(path, "w") as f:
+        json.dump(out, f, indent=1)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Simulate a day of FixUB traffic.",
                                  formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -404,6 +421,7 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=20)
     ap.add_argument("--report-every", type=float, default=60, help="real seconds between progress lines")
     ap.add_argument("--log", help="append one JSON line per request to this file")
+    ap.add_argument("--json-summary", help="write the final numbers to this JSON file (used by container_matrix.py)")
     ap.add_argument("--max-error-rate", type=float, default=0.02, help="exit 1 above this error rate")
     ap.add_argument("--seed", type=int, help="reproduce a run (the seed is always printed)")
     ap.add_argument("--randomize", action="store_true",
@@ -532,6 +550,8 @@ def main() -> int:
         stop.set()
         pool.shutdown(wait=True)
         err_rate = final_report(metrics, time.monotonic() - t_start, cfg.sim_hours)
+        if cfg.json_summary:
+            write_summary(cfg.json_summary, metrics, time.monotonic() - t_start, cfg, err_rate)
         if metrics.log:
             metrics.log.close()
     if err_rate > cfg.max_error_rate:
