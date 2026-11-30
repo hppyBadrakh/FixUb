@@ -302,6 +302,16 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
   off in `npm run dev`, so the end-to-end tests don't see it. To try it: `npm run build:next && npm start`,
   load a page, then switch the browser offline (DevTools → Network) and reload. `public/_headers` keeps
   `/sw.js` uncached so browsers pick up a new version; bump `VERSION` in `sw.js` only to discard old caches.
+- **Reports made without a connection are kept on the phone** (`src/lib/outbox/`). Submitting saves the
+  report, and any photo that couldn't be uploaded, in the browser's IndexedDB first, tries once, and
+  keeps it if the connection fails; it is retried when the connection returns, the tab is shown again, or
+  every 30 s while FixUB is open (a service worker can't call a server action, so nothing sends while the
+  app is closed). It is safe to retry: the entry's id is the report's `clientRequestId`, which the
+  server answers with the report it already made, and an uploaded photo's id is saved so it is never
+  uploaded twice. A report belongs to the person who made it: another person signing in on the same
+  phone never sees or sends it. Reports waiting are listed under **My reports**, with a count on the
+  "Mine" tab. The page must already be open: starting the app with no connection shows the offline page.
+  `tests/outbox-engine.test.ts` covers the logic and `e2e/offline-queue.spec.ts` the whole path.
 - Keep `cacheComponents` and `partialPrefetching` off in `next.config.ts`: with them on, every
   page returns 500 on Workers.
 - The Worker is about 2.45 MB compressed; the free plan allows 3 MB. Check

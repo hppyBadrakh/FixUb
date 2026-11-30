@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Camera, CircleCheck, Hourglass, LogIn, MapPin, Pencil, RotateCcw, Search, Send, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, CircleCheck, CloudOff, Hourglass, LogIn, MapPin, Pencil, RotateCcw, Search, Send, X } from "lucide-react";
 import { Button, ButtonLink, IconButton } from "@/components/ui/button";
 import { Banner, PageSkeleton, SampleDataPill, useToast } from "@/components/ui/feedback";
 import { LegalLinks } from "@/components/pages/legal";
 import { Select, TextField } from "@/components/ui/form";
 import { CameraCapture } from "@/components/fixub/camera";
-import { Photo } from "@/components/fixub/photo";
+import { DraftPhoto } from "@/components/fixub/draft-photo";
 import { DuplicateHint, Stepper } from "@/components/fixub/report-parts";
 import { ReportMap, type PickValue } from "@/components/fixub/report-map";
 import { PriorityBadge, StatusBadge } from "@/components/fixub/status";
@@ -18,6 +18,8 @@ import { findDuplicateCandidates, uid } from "@/lib/domain/rules";
 import { guessDistrict, inServiceArea } from "@/lib/domain/geo";
 import { useT } from "@/lib/i18n";
 import { DISTRICT_META, DISTRICT_ORDER, ICONS, LIMITS, STATUS_META } from "@/lib/meta";
+import { classify, errorCodeOf, isLocalPhoto, type ReportPayload } from "@/lib/outbox/engine";
+import { useOutbox } from "@/lib/outbox/provider";
 import { searchPlaces } from "@/lib/places";
 import { useNow, useStore } from "@/lib/store";
 import type { DistrictId, Report } from "@/lib/types";
@@ -70,6 +72,9 @@ export function ReportFlow() {
   const [submitting, setSubmitting] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [done, setDone] = useState<Pick<Report, "id" | "ref"> | null>(null);
+  // The report couldn't be sent yet and is kept on this phone (see src/lib/outbox).
+  const [savedOffline, setSavedOffline] = useState<{ online: boolean; signin: boolean } | null>(null);
+  const outbox = useOutbox();
   const [placeQuery, setPlaceQuery] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const subRef = useRef<HTMLFieldSetElement>(null);
@@ -96,7 +101,7 @@ export function ReportFlow() {
 
   useEffect(() => {
     if (draft.step !== 1) headingRef.current?.focus();
-  }, [draft.step, showDuplicates, done]);
+  }, [draft.step, showDuplicates, done, savedOffline]);
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const places = useMemo(() => searchPlaces(placeQuery), [placeQuery]);
@@ -170,6 +175,60 @@ export function ReportFlow() {
                 setDraft(emptyDraft());
                 setCameraOpen(true);
                 setDone(null);
+              }}
+            >
+              {t("Өөр асуудал мэдээлэх", "Report another")}
+            </Button>
+          </div>
+        </div>
+      </FlowFrame>
+    );
+  }
+
+  /* ---------- Saved on this phone: not sent yet ---------- */
+  if (savedOffline) {
+    return (
+      <FlowFrame title={t("Асуудал мэдээлэх", "Report a problem")} onClose={() => router.push("/")}>
+        <div className="mx-auto max-w-[480px] px-4 py-10">
+          <span className="grid size-12 place-items-center rounded-full bg-brand-soft text-brand">
+            <CloudOff aria-hidden className="size-6" strokeWidth={1.75} />
+          </span>
+          <h1 ref={headingRef} tabIndex={-1} className="mt-4 text-title-1 font-[650] outline-none">
+            {t("Мэдээллийг утсанд хадгаллаа", "Saved on your phone")}
+          </h1>
+          <p className="mt-2 text-body text-ink-muted">
+            {savedOffline.signin
+              ? t("Дахин нэвтэрмэгц автоматаар илгээнэ.", "It sends by itself once you sign in again.")
+              : t(
+                  "Интернэт холбогдмогц автоматаар илгээнэ. FixUB нээлттэй байх үед л илгээгдэнэ.",
+                  "It sends by itself once you have a connection, as long as FixUB is open.",
+                )}
+          </p>
+          <p className="mt-2 text-small text-ink-subtle">
+            {t(
+              "Илгээгдээгүй тул хянах дугаар хараахан байхгүй. Илгээгдмэгц “Миний мэдээлэл” хэсэгт гарна.",
+              "It isn't sent yet, so there's no tracking number. It appears under “My reports” once it is.",
+            )}
+          </p>
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+            {/* Offline, a link to another page would only lead to the offline page. */}
+            {savedOffline.signin ? (
+              <ButtonLink href="/login?next=/my-reports" variant="primary" size="lg">
+                {t("Нэвтрэх", "Sign in")}
+              </ButtonLink>
+            ) : (
+              savedOffline.online && (
+                <ButtonLink href="/my-reports" variant="primary" size="lg" iconEnd={ArrowRight}>
+                  {t("Миний мэдээлэл", "My reports")}
+                </ButtonLink>
+              )
+            )}
+            <Button
+              size="lg"
+              onClick={() => {
+                setDraft(emptyDraft());
+                setCameraOpen(true);
+                setSavedOffline(null);
               }}
             >
               {t("Өөр асуудал мэдээлэх", "Report another")}
@@ -276,10 +335,23 @@ export function ReportFlow() {
   };
 
   const onCapture = async (blob: Blob) => {
-    let id: string;
+    let id: string | null = null;
     try {
       id = await act.savePhoto(blob);
-    } catch {
+    } catch (err) {
+      // No connection (or a busy server): keep the photo on this phone. It is uploaded when the report is sent.
+      if (classify(errorCodeOf(err)) !== "permanent") {
+        id = await outbox.saveDraftPhoto(blob);
+        if (id) {
+          toast({
+            tone: "info",
+            title: t("Зургийг утсанд хадгаллаа", "Photo saved on your phone"),
+            body: t("Интернэт холбогдоход илгээнэ.", "It uploads when you have a connection."),
+          });
+        }
+      }
+    }
+    if (!id) {
       toast({
         tone: "danger",
         title: t("Зургийг хадгалж чадсангүй", "Couldn't save the photo"),
@@ -287,43 +359,70 @@ export function ReportFlow() {
       });
       return;
     }
-    setDraft((d) => ({ ...d, photoIds: [...d.photoIds, id].slice(0, LIMITS.photosMax) }));
+    const photoId = id;
+    setDraft((d) => ({ ...d, photoIds: [...d.photoIds, photoId].slice(0, LIMITS.photosMax) }));
     setCameraOpen(false);
     setErrors({});
   };
 
-  const submit = () => {
+  const showSendError = (error: string) =>
+    toast({
+      tone: "danger",
+      title: t("Илгээж чадсангүй", "Couldn't send your report"),
+      body:
+        error === "rate_limited"
+          ? t("Та нэг цагт хэт олон мэдээлэл илгээлээ. Хэсэг хүлээгээд дахин оролдоно уу.", "You've sent too many reports this hour. Wait a little and try again.")
+          : error === "photo_missing"
+            ? t("Нэг зураг утаснаас алга болжээ. Зургаа дахин авна уу.", "A photo is no longer on this phone. Take it again.")
+            : t("Юу ч алдагдаагүй — таны мэдээлэл энд хадгалагдсан. Дахин оролдоно уу.", "Nothing was lost — your report is still here. Try again."),
+    });
+
+  const submit = async () => {
     if (!draft.pick || !draft.category || !draft.subcategory) return;
     setSubmitting(true);
-    // Small delay so the "sending" state is visible, as it would be over a network.
-    setTimeout(async () => {
-      const res = await act.createReport({
-        category: draft.category!,
-        subcategory: draft.subcategory!,
-        description: draft.description,
-        lng: draft.pick!.lng,
-        lat: draft.pick!.lat,
-        accuracyM: draft.pick!.accuracyM,
-        addressHint: draft.addressHint,
-        district: draft.district ?? guessDistrict(draft.pick!),
-        photoIds: draft.photoIds,
-        clientRequestId: draft.clientRequestId,
-      });
-      setSubmitting(false);
-      if (!res.ok) {
+    const payload: ReportPayload = {
+      category: draft.category,
+      subcategory: draft.subcategory,
+      description: draft.description,
+      lng: draft.pick.lng,
+      lat: draft.pick.lat,
+      accuracyM: draft.pick.accuracyM,
+      addressHint: draft.addressHint,
+      district: draft.district ?? guessDistrict(draft.pick),
+    };
+    // The report is saved on this phone first, then sent. If the connection fails it stays saved and is sent later.
+    let res = await outbox.submit(payload, draft.photoIds, draft.clientRequestId);
+    if (res.kind === "unavailable") {
+      // This browser can't keep anything on the phone: send directly, as before.
+      const direct = await act.createReport({ ...payload, photoIds: draft.photoIds, clientRequestId: draft.clientRequestId });
+      res = direct.ok ? { kind: "sent", report: direct.report } : { kind: "rejected", error: direct.error, photoIds: draft.photoIds };
+    }
+    setSubmitting(false);
+    switch (res.kind) {
+      case "sent":
+        sessionStorage.removeItem(DRAFT_KEY);
+        setDone(res.report);
+        return;
+      case "queued":
+      case "needs_signin":
+        sessionStorage.removeItem(DRAFT_KEY);
+        setSavedOffline({ online: navigator.onLine !== false, signin: res.kind === "needs_signin" });
+        return;
+      case "too_many":
         toast({
           tone: "danger",
-          title: t("Илгээж чадсангүй", "Couldn't send your report"),
-          body:
-            res.error === "rate_limited"
-              ? t("Та нэг цагт хэт олон мэдээлэл илгээлээ. Хэсэг хүлээгээд дахин оролдоно уу.", "You've sent too many reports this hour. Wait a little and try again.")
-              : t("Юу ч алдагдаагүй — таны мэдээлэл энд хадгалагдсан. Дахин оролдоно уу.", "Nothing was lost — your report is still here. Try again."),
+          title: t("Илгээгдээгүй мэдээлэл хэт олон байна", "Too many reports are waiting"),
+          body: t("Эхлээд хадгалагдсан мэдээллүүдээ илгээнэ үү (Миний мэдээлэл).", "Let the saved ones send first (My reports)."),
         });
         return;
-      }
-      sessionStorage.removeItem(DRAFT_KEY);
-      setDone(res.report);
-    }, 700);
+      case "rejected":
+        // Photos that were uploaded now count by their server id; the draft keeps pointing at the right ones.
+        set({ photoIds: res.photoIds });
+        showSendError(res.error);
+        return;
+      default:
+        showSendError("internal");
+    }
   };
 
   const stepLabels = [
@@ -390,11 +489,12 @@ export function ReportFlow() {
                 <div className={cn("grid gap-2", draft.photoIds.length > 1 && "grid-cols-2")}>
                   {draft.photoIds.map((pid, i) => (
                     <div key={pid} className={cn("relative overflow-hidden rounded-md border border-line", i === 0 && draft.photoIds.length !== 2 && "col-span-2")}>
-                      <Photo id={pid} alt={t(`Авсан зураг ${i + 1}`, `Captured photo ${i + 1}`)} className="aspect-[4/3] w-full" />
+                      <DraftPhoto id={pid} alt={t(`Авсан зураг ${i + 1}`, `Captured photo ${i + 1}`)} className="aspect-[4/3] w-full" />
                       <button
                         type="button"
                         onClick={() => {
                           const photoIds = draft.photoIds.filter((x) => x !== pid);
+                          if (isLocalPhoto(pid)) void outbox.discardDraftPhoto(pid);
                           set({ photoIds });
                           if (!photoIds.length) setCameraOpen(true);
                         }}
@@ -650,7 +750,7 @@ export function ReportFlow() {
                   <dt className="text-caption text-ink-subtle">{t("Зураг", "Photos")}</dt>
                   <dd className="mt-1 flex gap-2">
                     {draft.photoIds.map((pid, i) => (
-                      <Photo key={pid} id={pid} alt={t(`Зураг ${i + 1}`, `Photo ${i + 1}`)} className="size-16 rounded-sm" />
+                      <DraftPhoto key={pid} id={pid} alt={t(`Зураг ${i + 1}`, `Photo ${i + 1}`)} className="size-16 rounded-sm" />
                     ))}
                   </dd>
                 </div>
