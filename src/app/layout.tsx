@@ -16,13 +16,17 @@ export const metadata: Metadata = {
   title: { default: "FixUB — Хотын асуудлыг хамтдаа шийдье", template: "%s · FixUB" },
   description:
     "Улаанбаатарын дэд бүтцийн асуудлыг мэдээлж, явцыг нь олон нийтэд хянах платформ. Report and track public infrastructure problems in Ulaanbaatar.",
+  applicationName: "FixUB",
+  // iPhone home-screen label: "FixUB", not the long page title.
+  appleWebApp: { capable: true, title: "FixUB" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // The browser bar takes the colour of the sticky header (`--surface` in globals.css).
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: light)", color: "#fbfcfc" },
     { media: "(prefers-color-scheme: dark)", color: "#141a23" },
   ],
 };
