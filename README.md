@@ -58,6 +58,7 @@ Open http://localhost:3000/login and pick a sample user (needs `DEMO_LOGIN=true`
 | --- | --- |
 | `npm run dev` | Development server on http://localhost:3000 |
 | `npm run lint` · `npm run typecheck` · `npm run build` | Run all three before asking for review. CI runs them too |
+| `npm run e2e:pwa` | The installed-app tests, on a production build (see [The installed app](#the-installed-app)) |
 | `npm run e2e` | Browser tests in `e2e/` (Playwright); see "End-to-end tests" |
 | `npm test` | Server-side tests: permissions and rate limiting, against the database in `.env.local` (see [Tests](#tests)). `npm run test:watch` re-runs them as you edit |
 | `npm run preview` | Runs the built app on the real Workers runtime (reads `.dev.vars`) |
@@ -296,12 +297,7 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
 - **Don't run `npm run deploy` from your laptop.** The build copies the values of your `.env.local`
   into the Worker, so a local deploy would ship your development database URL and secret. Deploy by
   merging to `main`: Cloudflare's build has no `.env.local`.
-- **Offline support is a service worker** (`public/sw.js`, registered by `src/components/register-sw.tsx`,
-  production only). With no connection a page visit shows `public/offline.html`, and the hashed files
-  under `/_next/static/` are served from a cache once seen. Pages and `/api/*` are never cached. It is
-  off in `npm run dev`, so the end-to-end tests don't see it. To try it: `npm run build:next && npm start`,
-  load a page, then switch the browser offline (DevTools → Network) and reload. `public/_headers` keeps
-  `/sw.js` uncached so browsers pick up a new version; bump `VERSION` in `sw.js` only to discard old caches.
+- **FixUB is an installable app (PWA).** See [The installed app](#the-installed-app) below.
 - **Reports made without a connection are kept on the phone** (`src/lib/outbox/`). Submitting saves the
   report, and any photo that couldn't be uploaded, in the browser's IndexedDB first, tries once, and
   keeps it if the connection fails; it is retried when the connection returns, the tab is shown again, or
@@ -310,7 +306,7 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
   server answers with the report it already made, and an uploaded photo's id is saved so it is never
   uploaded twice. A report belongs to the person who made it: another person signing in on the same
   phone never sees or sends it. Reports waiting are listed under **My reports**, with a count on the
-  "Mine" tab. The page must already be open: starting the app with no connection shows the offline page.
+  "Mine" tab.
   `tests/outbox-engine.test.ts` covers the logic and `e2e/offline-queue.spec.ts` the whole path.
 - Keep `cacheComponents` and `partialPrefetching` off in `next.config.ts`: with them on, every
   page returns 500 on Workers.
@@ -333,6 +329,52 @@ or sign-in is refused (the origin must match).
 
 On plain `http://<your-ip>` the in-page camera is blocked; phones then get an explicit
 "Open phone camera" button that opens the camera app directly (never the photo gallery).
+
+## The installed app
+
+FixUB can be installed on a phone or a computer and works without a connection for what was
+already seen. The pieces:
+
+| Piece | File |
+| --- | --- |
+| Name, icons, colours, shortcuts, install-screen screenshots | `src/app/manifest.ts`, `public/icon-*.png`, `public/screenshots/` |
+| Service worker: what is kept, and when it is used | `public/sw.js` (its header says it all) |
+| Registration, updates, install, offline state, for screens | `src/lib/pwa.tsx` (`usePwa()`) |
+| The "offline" and "new version" notices, the install row in the menus | `src/components/fixub/pwa-ui.tsx` |
+| Reports made without a connection | `src/lib/outbox/` (next section) |
+
+**What works offline.** Online, nothing changes: every page and API answer comes from the network.
+The service worker keeps the last copy and uses it only when the network can't be reached:
+
+- Every page visited (pages hold no personal data; it all comes from the API). A page never opened
+  on that phone shows `public/offline.html`.
+- The public map list, categories, organizations and statistics.
+- For the person signed in: who they are, their own reports, report pages, notifications, photos.
+  These are deleted on sign-out, and whenever the worker sees nobody or someone else signed in,
+  so a shared phone keeps nobody's reports.
+- Never: the admin and staff consoles' lists, sign-in, writes. Consoles need live data.
+
+A notice says when the screen shows saved data, and from when. It can be closed.
+
+**Updates.** A new deploy installs in the background and waits; the app shows "A new version of
+FixUB is ready" with a Reload button, so nobody loses a half-filled form. An app left open checks
+for a new version when it is shown again and every hour. Bump `VERSION` in `sw.js` only to throw away
+everything older versions stored.
+
+**Installing.** On Android and desktop Chrome or Edge, the browser offers it, and the phone menu has
+**Install the app**. On an iPhone or iPad there is no prompt: the same menu row explains Share → Add to
+Home Screen. Push notifications are not built yet.
+
+**Hosting.** Cloudflare serves `/offline.html` as a redirect to `/offline`; the worker stores the page
+itself, because browsers refuse a redirect as the answer to a page visit. `public/_headers` keeps
+`/sw.js` and the offline page uncached.
+
+**Testing.** The service worker only runs in a production build, so it has its own tests:
+`npm run e2e:pwa` builds the app, starts it, and checks in Chromium that it is installable, that a
+visited page and its data load offline, that signing out leaves nothing personal, that the consoles
+are never stored, the update notice, and the iPhone instructions. CI runs it as the "PWA" job.
+By hand: `npm run build:next && npm start`, load a page, then switch the browser offline (DevTools →
+Network) and reload. Real phones can only be tried on the deployed site.
 
 ## A 5-minute walk-through
 

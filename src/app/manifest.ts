@@ -33,6 +33,14 @@ export default function manifest(): MetadataRoute.Manifest {
         icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
     ],
+    // Shown by Android and desktop Chrome in the richer install dialog. Taken from the app with the
+    // sample data (public/screenshots); retake them when the screens change a lot.
+    screenshots: [
+      { src: "/screenshots/phone-map.png", sizes: "1080x1920", type: "image/png", form_factor: "narrow", label: "Хотын асуудлууд газрын зураг дээр" },
+      { src: "/screenshots/phone-report.png", sizes: "1080x1920", type: "image/png", form_factor: "narrow", label: "Мэдээллийн явц" },
+      { src: "/screenshots/phone-statistics.png", sizes: "1080x1920", type: "image/png", form_factor: "narrow", label: "Нийтийн статистик" },
+      { src: "/screenshots/desktop-map.png", sizes: "1280x800", type: "image/png", form_factor: "wide", label: "Газрын зураг ба жагсаалт" },
+    ],
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
