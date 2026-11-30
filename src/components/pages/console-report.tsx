@@ -79,6 +79,7 @@ export function ConsoleReport({ area }: { area: "admin" | "staff" }) {
   if (!report || !user || (area === "staff" && !canWorkOn(user, report))) {
     return (
       <EmptyState
+        headingLevel={1}
         className="py-24"
         icon={SearchX}
         title={t("Ийм мэдээлэл байхгүй эсвэл танд харагдахгүй", "This report doesn't exist or isn't visible to you")}
