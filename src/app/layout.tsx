@@ -3,6 +3,7 @@ import { Golos_Text } from "next/font/google";
 import { LangProvider } from "@/lib/i18n";
 import { FixubProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/feedback";
+import { RegisterServiceWorker } from "@/components/register-sw";
 import "./globals.css";
 
 const golos = Golos_Text({
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <LangProvider>
           <FixubProvider>
             <ToastProvider>{children}</ToastProvider>
+            <RegisterServiceWorker />
           </FixubProvider>
         </LangProvider>
       </body>
