@@ -16,6 +16,11 @@ const eslintConfig = defineConfig([
     ".open-next/**",
     ".wrangler/**",
     "public/vendor/**",
+    // Playwright output, with the traces of a failed run.
+    "test-results/**",
+    "test-results-pwa/**",
+    "playwright-report/**",
+    "playwright-report-pwa/**",
   ]),
 ]);
 

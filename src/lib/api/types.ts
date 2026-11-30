@@ -34,6 +34,8 @@ export interface MeResponse {
   reviewBeforePublic: boolean;
   /** The sample users the login page offers. Only present when `demoLogin` is true. */
   sampleUsers?: User[];
+  /** The server's public push key (VAPID): push notifications can be turned on. Null without push. */
+  pushKey: string | null;
   user: SessionUser | null;
 }
 

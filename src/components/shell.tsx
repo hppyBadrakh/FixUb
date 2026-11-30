@@ -26,7 +26,7 @@ import {
 import { Button, ButtonLink, IconButton } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/overlay";
 import { NotificationBell } from "@/components/fixub/notifications";
-import { InstallAppRow } from "@/components/fixub/pwa-ui";
+import { InstallAppRow, PushSettingRow } from "@/components/fixub/pwa-ui";
 import { Wordmark } from "@/components/fixub/status";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/i18n";
@@ -149,6 +149,7 @@ function MenuSettings() {
         <span className="text-label font-[550] text-ink-muted">{t("Өнгө", "Appearance")}</span>
         <ThemeToggle />
       </div>
+      <PushSettingRow />
       <InstallAppRow />
     </div>
   );

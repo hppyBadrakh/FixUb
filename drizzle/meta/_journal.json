@@ -43,6 +43,13 @@
       "when": 1795424261202,
       "tag": "0005_notifications_disputed",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796018555352,
+      "tag": "0006_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }

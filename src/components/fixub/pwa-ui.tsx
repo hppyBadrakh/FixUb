@@ -1,15 +1,16 @@
 "use client";
 
-// What the installed app shows about itself: a new version waiting, being offline, and
-// installing (see src/lib/pwa.tsx for where these come from).
+// What the installed app shows about itself: a new version waiting, being offline, installing,
+// and push notifications (see src/lib/pwa.tsx and src/lib/push.tsx for where these come from).
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import { CloudOff, Download, RefreshCw, Share, SquarePlus, X } from "lucide-react";
+import { useId, useState } from "react";
+import { Bell, BellRing, CloudOff, Download, RefreshCw, Share, SquarePlus, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/overlay";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { usePush } from "@/lib/push";
 import { usePwa } from "@/lib/pwa";
 
 /** Pages that show the bottom tab bar on a phone (see MobileTabBar in shell.tsx). */
@@ -103,5 +104,75 @@ export function InstallAppRow() {
         </p>
       </Sheet>
     </>
+  );
+}
+
+/** The menu switch: notifications on this device as push messages. Nothing where push can't work. */
+export function PushSettingRow() {
+  const push = usePush();
+  const { t } = useT();
+  const labelId = useId();
+  if (push.state === "unavailable") return null;
+  const on = push.state === "on";
+  const label = t("Энэ төхөөрөмжид мэдэгдэл авах", "Notifications on this device");
+
+  return (
+    <div className="flex min-h-12 items-center gap-3 px-3 py-2">
+      <Bell aria-hidden className="size-5 shrink-0 text-ink-muted" strokeWidth={1.75} />
+      <span className="flex-1">
+        <span id={labelId} className="block text-label font-[550] text-ink">
+          {label}
+        </span>
+        {push.state === "denied" && (
+          <span className="block text-small text-ink-muted">
+            {t("Хөтөч дээр хаасан байна. Сайтын тохиргооноос мэдэгдлийг зөвшөөрнө үү.", "Blocked in the browser. Allow notifications in the site settings.")}
+          </span>
+        )}
+        {push.state === "install-first" && (
+          <span className="block text-small text-ink-muted">
+            {t("iPhone дээр эхлээд FixUB-г нүүр дэлгэцэд нэмнэ үү.", "On an iPhone, add FixUB to the Home Screen first.")}
+          </span>
+        )}
+      </span>
+      {(push.state === "on" || push.state === "off") && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={labelId}
+          disabled={push.busy}
+          onClick={() => void (on ? push.disable() : push.enable())}
+          className={cn(
+            "relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60",
+            on ? "bg-brand" : "bg-line-strong",
+          )}
+        >
+          <span aria-hidden className={cn("absolute top-1 size-5 rounded-full bg-white shadow-sm transition-[left]", on ? "left-6" : "left-1")} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** At the top of the bell: an offer to get these notifications on the phone too. */
+export function PushPrompt() {
+  const push = usePush();
+  const { t } = useT();
+  if (push.state !== "off" && push.state !== "install-first") return null;
+
+  return (
+    <div className="mb-3 flex items-center gap-3 rounded-md bg-surface-sunken p-3">
+      <BellRing aria-hidden className="size-5 shrink-0 text-brand" strokeWidth={1.75} />
+      <p className="flex-1 text-small text-ink">
+        {push.state === "off"
+          ? t("Мэдээллийн тань явц өөрчлөгдөхөд утсандаа мэдэгдэл аваарай.", "Get a notification on your phone when your report moves on.")
+          : t("iPhone дээр мэдэгдэл авахын тулд FixUB-г нүүр дэлгэцэд нэмнэ үү (цэс → Апп болгон суулгах).", "To get notifications on an iPhone, add FixUB to the Home Screen (menu → Install the app).")}
+      </p>
+      {push.state === "off" && (
+        <Button size="sm" variant="primary" disabled={push.busy} onClick={() => void push.enable()}>
+          {t("Асаах", "Turn on")}
+        </Button>
+      )}
+    </div>
   );
 }

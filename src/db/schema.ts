@@ -553,6 +553,31 @@ export const notifications = pgTable(
   (t) => [index("notifications_user_idx").on(t.userId, t.createdAt.desc())],
 );
 
+/**
+ * A phone or browser that gets notifications as push messages (src/server/push.ts). One row per
+ * subscription: the endpoint is the push service's address for that device, so it is unique,
+ * and a device that someone else signs in on moves to them. Deleted on sign-out, when the
+ * person turns it off, and when the push service says it is gone (404/410).
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    /** The browser's keys for encrypting messages (base64url). */
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    /** The language the messages are written in: the app's language when it was turned on. */
+    lang: text("lang").notNull().default("mn"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId), check("push_subscriptions_lang_check", sql`${t.lang} IN ('mn','en')`)],
+);
+
 /** Fixed-window counters for write limits, e.g. key 'report.create:user:{id}'. */
 export const rateLimitBuckets = pgTable(
   "rate_limit_buckets",

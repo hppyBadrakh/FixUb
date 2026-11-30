@@ -76,6 +76,7 @@ export function PrivacyPage() {
           <li>{t("Таны илгээсэн мэдээлэл: зураг, газрын зураг дээрх цэг, ангилал, тайлбар, цаг хугацаа.", "The reports you file: photos, the point on the map, category, description and time.")}</li>
           <li>{t("Таны “Надад ч бас”, “зассан / засаагүй” хариулт, зохисгүй агуулгын мэдэгдэл.", "Your “me too”, your “fixed / still broken” answers, and the reports you flag.")}</li>
           <li>{t("Таны мэдээллийн явцын тухай мэдэгдлүүд.", "Notifications about the progress of your reports.")}</li>
+          <li>{t("Утсан дээр мэдэгдэл авахыг асаасан бол: тухайн төхөөрөмжийн push хаяг ба шифрлэх түлхүүр, хэл. Унтраах эсвэл гарахад устгагдана.", "If you turn on notifications on a device: that device's push address, its encryption keys and language. Deleted when you turn them off or sign out.")}</li>
         </ul>
         <p>
           {t(
@@ -103,6 +104,7 @@ export function PrivacyPage() {
           <li>{t("Өгөгдлийн сан: Neon (Сингапур дахь сервер).", "Database: Neon (servers in Singapore).")}</li>
           <li>{t("Вэб сайт ба зураг: Cloudflare.", "The site and photos: Cloudflare.")}</li>
           <li>{t("Нэвтрэлт: Google.", "Sign-in: Google.")}</li>
+          <li>{t("Утсан дээрх мэдэгдэл: таны хөтчийн push үйлчилгээ (Google, Apple, Mozilla). Мэдэгдэл шифрлэгдсэн тул тэд агуулгыг нь уншиж чадахгүй.", "Notifications on your device: your browser's push service (Google, Apple or Mozilla). Messages are encrypted, so they can't read them.")}</li>
           <li>{t("Газрын зураг: OpenFreeMap (OpenStreetMap). Газрын зураг ачаалахад таны хөтөч тэдний сервертэй шууд холбогдоно.", "Map: OpenFreeMap (OpenStreetMap). Your browser contacts their servers directly to load the map.")}</li>
         </ul>
         <p>{t("Зар сурталчилгаа, хэрэглэгчийг мөрдөх хэрэгсэл ашигладаггүй. Cookie нь зөвхөн таныг нэвтэрсэн хэвээр байлгахад хэрэглэгдэнэ; хэл, өнгөний сонголт таны хөтчид хадгалагдана.", "There is no advertising and no tracking. The only cookie keeps you signed in; your language and theme are remembered in your browser.")}</p>

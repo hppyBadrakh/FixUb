@@ -5,6 +5,7 @@ import { useSWRConfig } from "swr";
 import { PUBLIC_REFRESH_MS, useApi, useLiveApi } from "./api/hooks";
 import type { ActivityResponse, CategoriesResponse, MeResponse, OrganizationsResponse, ReportsResponse, SessionUser, StaffResponse } from "./api/types";
 import { authClient } from "./auth-client";
+import { turnOffPushForSignOut } from "@/lib/push-device";
 import { forgetPrivateData } from "./pwa";
 import { makeCatalog, type Catalog } from "./catalog";
 import { storeActions, type StoreActions } from "./store-actions";
@@ -23,6 +24,8 @@ export interface ServerInfo {
   reviewBeforePublic: boolean;
   /** The sample users the login page offers there; empty everywhere else. */
   sampleUsers: User[];
+  /** The server's public push key, or null when this server sends no push messages. */
+  pushKey: string | null;
 }
 
 export type SignInResult = { ok: true } | { ok: false; message: string };
@@ -134,6 +137,7 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
       demoLogin: !!me.data?.demoLogin,
       reviewBeforePublic: !!me.data?.reviewBeforePublic,
       sampleUsers: me.data?.sampleUsers ?? [],
+      pushKey: me.data?.pushKey ?? null,
     }),
     [me.data],
   );
@@ -213,6 +217,8 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
     return res.error ? { ok: false, message: res.error.message ?? "Google sign-in failed." } : { ok: true };
   }, []);
   const signOut = useCallback(async () => {
+    // First, while the session still exists: this phone stops getting this person's notifications.
+    await turnOffPushForSignOut().catch(() => {});
     await authClient.signOut().catch(() => {});
     // A shared phone must not keep this person's reports for whoever comes next.
     await forgetPrivateData().catch(() => {});

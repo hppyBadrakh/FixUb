@@ -19,6 +19,8 @@ export const RATE_LIMITS = {
   "photo.upload": { limit: 40, windowMinutes: 60 },
   /** Everything admins and staff do in the console (priority, assignment, status, categories…). */
   "console.write": { limit: 300, windowMinutes: 60 },
+  // Sent on every app start while push is on: a lot of starts, never a lot of devices.
+  "push.subscribe": { limit: 60, windowMinutes: 60 },
 } as const satisfies Record<string, { limit: number; windowMinutes: number }>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

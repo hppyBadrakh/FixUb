@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Building2, Check, LogIn, ShieldCheck, User as UserIcon } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Banner, PageSkeleton, useToast } from "@/components/ui/feedback";
+import { PushSettingRow } from "@/components/fixub/pwa-ui";
 import { LegalLinks } from "@/components/pages/legal";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/i18n";
@@ -178,6 +179,13 @@ export function LoginPage() {
             ))}
           </div>
         </>
+      )}
+
+      {/* The only place for it on a wide screen, which has no menu sheet. */}
+      {user && (
+        <div className="-mx-3 mt-8">
+          <PushSettingRow />
+        </div>
       )}
 
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-6">

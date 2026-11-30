@@ -24,7 +24,8 @@
     "db:reset": "tsx scripts/db/reset.ts",
     "db:go-live": "tsx scripts/db/go-live.ts",
     "db:up": "docker compose up -d --wait",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "push:keys": "tsx scripts/push/keys.mts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

@@ -15,6 +15,9 @@
 //  4. Never stored: writes, sign-in (/api/auth), the consoles' lists (/api/v1/admin, /staff),
 //     other sites (map tiles).
 //
+// Push messages (src/server/push.ts): shown as a notification; a tap opens its page in FixUB,
+// in a window that is already open if there is one. Open windows are told, so the bell updates.
+//
 // Updates: a new version of this file installs in the background and waits. The app shows
 // "new version, reload"; pressing it sends SKIP_WAITING. The very first install takes over at once.
 // Bump VERSION only to throw away everything the old version stored.
@@ -93,6 +96,46 @@ self.addEventListener("fetch", (event) => {
     const cache = apiCache(url);
     if (cache) event.respondWith(api(request, url, cache));
   }
+});
+
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {
+    // Not JSON: show what FixUB can say without it.
+  }
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(message.title || "FixUB", {
+        body: message.body || "",
+        icon: "/icon-192.png",
+        badge: "/badge-96.png",
+        // One notification per report on the phone: a newer one replaces it, and still buzzes.
+        tag: message.tag || "fixub",
+        renotify: true,
+        data: { url: typeof message.url === "string" && message.url.startsWith("/") ? message.url : "/" },
+      });
+      for (const client of await self.clients.matchAll({ type: "window" })) client.postMessage({ type: "PUSH" });
+    })(),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const open = windows.find((c) => new URL(c.url).origin === self.location.origin);
+      if (open) {
+        await open.focus();
+        if (open.url !== url) await open.navigate(url).catch(() => self.clients.openWindow(url));
+        return;
+      }
+      await self.clients.openWindow(url);
+    })(),
+  );
 });
 
 /** Which cache keeps this API answer, or null for "never". */

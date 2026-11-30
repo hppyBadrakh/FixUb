@@ -1,11 +1,12 @@
 "use client";
 
 // The bell: what happened to the reports this person cares about. Opening it marks everything
-// as read. Texts are put together here from the notification's type; the server never sends
-// a sentence, and never a person's name.
+// as read. Texts come from src/lib/notification-text.ts (shared with push messages) and never
+// name a person.
 import Link from "next/link";
 import { useState } from "react";
 import { Bell } from "lucide-react";
+import { PushPrompt } from "@/components/fixub/pwa-ui";
 import { IconButton } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/overlay";
 import { useApi } from "@/lib/api/hooks";
@@ -13,14 +14,13 @@ import type { AppNotification, NotificationsResponse } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { PRIORITY_META, STATUS_META } from "@/lib/meta";
+import { notificationHref, notificationText } from "@/lib/notification-text";
 import { useStore } from "@/lib/store";
-import type { Priority, ReportStatus } from "@/lib/types";
 import { markNotificationsRead } from "@/server/actions/account";
 
 export function NotificationBell({ className }: { className?: string }) {
   const { user, state } = useStore();
-  const { lang, t, pick } = useT();
+  const { lang, t } = useT();
   const [open, setOpen] = useState(false);
   // Once a minute is enough for a bell; it is also re-read whenever the tab gets focus.
   const { data, mutate } = useApi<NotificationsResponse>(user ? "/api/v1/notifications" : null, { refreshInterval: 60_000 });
@@ -29,44 +29,8 @@ export function NotificationBell({ className }: { className?: string }) {
   const unread = data?.unread ?? 0;
   const label = unread ? t(`Мэдэгдэл: ${unread} шинэ`, `Notifications: ${unread} new`) : t("Мэдэгдэл", "Notifications");
 
-  const hrefFor = (n: AppNotification) => {
-    if (!n.reportId) return null;
-    if (n.ownReport) return `/reports/${n.reportId}`;
-    if (user.role === "admin") return `/admin/reports/${n.reportId}`;
-    if (user.role === "org_staff" || user.role === "org_manager") return `/staff/reports/${n.reportId}`;
-    return `/reports/${n.reportId}`;
-  };
-
-  const textOf = (n: AppNotification): string => {
-    const ref = n.reportRef ?? t("устгагдсан мэдээлэл", "a deleted report");
-    const what = n.ownReport ? t(`Таны ${ref} мэдээлэл`, `Your report ${ref}`) : ref;
-    switch (n.type) {
-      case "report.status": {
-        const status = STATUS_META[n.data.to as ReportStatus];
-        return status ? t(`${what}: ${status.label.mn.toLowerCase()}`, `${what} is now: ${status.label.en.toLowerCase()}`) : what;
-      }
-      case "report.reviewed": {
-        const priority = PRIORITY_META[n.data.priority as Priority];
-        return t(`${what}-г FixUB баг хянаж, ач холбогдлыг тогтоолоо${priority ? `: ${priority.label.mn.toLowerCase()}` : ""}`, `${what} was reviewed by the FixUB team${priority ? ` (priority: ${priority.label.en.toLowerCase()})` : ""}`);
-      }
-      case "report.assigned": {
-        const org = state.organizations.find((o) => o.id === n.data.organizationId);
-        return n.ownReport
-          ? t(`${what}-г ${org ? pick(org.name) : "байгууллага"}-д хуваарилалаа`, `${what} was assigned to ${org ? pick(org.name) : "an organization"}`)
-          : t(`${ref} танай байгууллагад хуваарилагдлаа`, `${ref} was assigned to your organization`);
-      }
-      case "report.disputed":
-        return t(`${ref}: иргэд засаагүй хэвээр гэж хариулж байна`, `${ref}: citizens say it is still broken`);
-      case "report.hidden":
-        return n.data.automatic
-          ? t(`${what} хэд хэдэн хүн мэдэгдсэн тул хянагч шалгах хүртэл нуугдлаа`, `${what} was hidden until a moderator reviews it, because several people flagged it`)
-          : t(`${what}-г хянагч нуулаа`, `${what} was hidden by a moderator`);
-      case "report.restored":
-        return t(`${what} дахин нийтэд харагдаж байна`, `${what} is public again`);
-      default:
-        return what;
-    }
-  };
+  const hrefFor = (n: AppNotification) => notificationHref(n, user.role);
+  const textOf = (n: AppNotification) => notificationText(n, lang, (slug) => state.organizations.find((o) => o.id === slug)?.name);
 
   const show = () => {
     setOpen(true);
@@ -84,6 +48,7 @@ export function NotificationBell({ className }: { className?: string }) {
         )}
       </span>
       <Sheet open={open} title={t("Мэдэгдэл", "Notifications")} onClose={() => setOpen(false)}>
+        <PushPrompt />
         {!data || data.notifications.length === 0 ? (
           <p className="py-8 text-center text-small text-ink-muted">{t("Одоогоор мэдэгдэл алга.", "Nothing yet.")}</p>
         ) : (

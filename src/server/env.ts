@@ -10,7 +10,18 @@ export function serverEnv() {
   const value = (v: string | undefined) => v?.trim() || undefined;
   const googleClientId = value(e.GOOGLE_CLIENT_ID);
   const googleClientSecret = value(e.GOOGLE_CLIENT_SECRET);
+  const vapidPublicKey = value(e.VAPID_PUBLIC_KEY);
+  const vapidPrivateKey = value(e.VAPID_PRIVATE_KEY);
   return {
+    /**
+     * Push notifications (VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY, from `npm run push:keys`). Without
+     * them the app only has the bell. VAPID_SUBJECT is how push services can reach whoever runs
+     * the server; it defaults to BETTER_AUTH_URL.
+     */
+    vapid:
+      vapidPublicKey && vapidPrivateKey
+        ? { publicKey: vapidPublicKey, privateKey: vapidPrivateKey, subject: value(e.VAPID_SUBJECT) ?? value(e.BETTER_AUTH_URL) ?? "https://ubfix.site" }
+        : null,
     databaseUrl: value(e.DATABASE_URL),
     databaseWsProxy: value(e.DATABASE_WS_PROXY),
     authSecret: value(e.BETTER_AUTH_SECRET),

@@ -1,6 +1,14 @@
 // The installed-app tests (`npm run e2e:pwa`): a production build, because the service worker
 // only registers in one (src/lib/pwa.tsx). Same needs as `npm run e2e`: database, DEMO_LOGIN=true, seed.
+import { generateKeyPairSync } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
+
+/** A throwaway VAPID key pair, so the server offers push (e2e/pwa/push.spec.ts). */
+function testVapidKeys() {
+  const jwk = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" });
+  const publicKey = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]).toString("base64url");
+  return { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: jwk.d! };
+}
 
 const baseURL = "http://localhost:3000";
 
@@ -22,5 +30,6 @@ export default defineConfig({
     // Always a fresh production build: a running `npm run dev` has no service worker.
     reuseExistingServer: false,
     timeout: 600_000,
+    env: testVapidKeys(),
   },
 });

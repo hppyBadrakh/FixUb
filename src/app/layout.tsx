@@ -4,6 +4,7 @@ import { LangProvider } from "@/lib/i18n";
 import { FixubProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/feedback";
 import { PwaStatus } from "@/components/fixub/pwa-ui";
+import { PushSync } from "@/lib/push";
 import { PwaProvider } from "@/lib/pwa";
 import { OutboxProvider } from "@/lib/outbox/provider";
 import "./globals.css";
@@ -57,6 +58,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <OutboxProvider>{children}</OutboxProvider>
               </ToastProvider>
               <PwaStatus />
+              <PushSync />
             </FixubProvider>
           </PwaProvider>
         </LangProvider>

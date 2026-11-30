@@ -4,8 +4,10 @@ import type { Db, Tx } from "@/db/client";
 import { notifications, organizationMembers, reportConfirmations, reports, users } from "@/db/schema";
 import type { AppNotification, NotificationsResponse, NotificationType } from "@/lib/api/types";
 import { serverEnv } from "./env";
+import { pushLater } from "./push";
 
-// In-app notifications (the bell). An action calls `notify` inside its transaction, so a
+// In-app notifications (the bell), also sent as push messages where the person turned them on
+// (src/server/push.ts). An action calls `notify` inside its transaction, so a
 // notification exists exactly when the change it reports was saved.
 //
 //   await notify(tx, [report.reporterId], "report.status", report.id, { to: "resolved" }, actor.id);
@@ -26,7 +28,12 @@ export async function notify(
 ): Promise<void> {
   const userIds = [...new Set(recipients.filter((id): id is string => !!id && id !== except))];
   if (userIds.length === 0) return;
-  await tx.insert(notifications).values(userIds.map((userId) => ({ userId, type, reportId, data })));
+  const rows = await tx
+    .insert(notifications)
+    .values(userIds.map((userId) => ({ userId, type, reportId, data })))
+    .returning({ id: notifications.id });
+  // To their phones too, once the transaction is saved (src/server/push.ts).
+  pushLater(rows.map((r) => r.id));
 }
 
 /** The people who work for an organization (optionally only its managers). */

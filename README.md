@@ -58,6 +58,7 @@ Open http://localhost:3000/login and pick a sample user (needs `DEMO_LOGIN=true`
 | --- | --- |
 | `npm run dev` | Development server on http://localhost:3000 |
 | `npm run lint` · `npm run typecheck` · `npm run build` | Run all three before asking for review. CI runs them too |
+| `npm run push:keys` | Prints a new VAPID key pair for push notifications |
 | `npm run e2e:pwa` | The installed-app tests, on a production build (see [The installed app](#the-installed-app)) |
 | `npm run e2e` | Browser tests in `e2e/` (Playwright); see "End-to-end tests" |
 | `npm test` | Server-side tests: permissions and rate limiting, against the database in `.env.local` (see [Tests](#tests)). `npm run test:watch` re-runs them as you edit |
@@ -85,6 +86,8 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 | `DEMO_LOGIN` | development only | `true` makes this a demonstration deployment: sample users on `/login` and "Sample data" notes. Anything else turns both off, and the server refuses sample sign-ins. **Never `true` on the real site** |
 | `REVIEW_BEFORE_PUBLIC` | optional | `true`: a new report is only public once an admin has reviewed it (set its priority). Until then only its reporter, admins and assigned staff see it. Default: public at once |
 | `NEXT_PUBLIC_MAP_STYLE_URL` | optional, **build time** | A MapLibre style URL for the map. Default: OpenFreeMap's free public server (no service guarantee). Set it in the Cloudflare build's variables, not as a runtime secret |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | for push notifications | A key pair from `npm run push:keys`, one per deployment. Without them there is no push, only the bell. Changing them means everyone turns push on again. See [Push notifications](#push-notifications) |
+| `VAPID_SUBJECT` | optional | How push services can reach whoever runs the site: `mailto:…` or an https URL. Default: `BETTER_AUTH_URL` |
 | `ADMIN_EMAILS` | on the real site | Comma-separated Google emails that are always admins, and the only ones who decide who else is an admin (owners). This is how the first admin gets in; everyone else is given access on `/admin/users` |
 
 ## How the real app is built
@@ -340,7 +343,8 @@ already seen. The pieces:
 | Name, icons, colours, shortcuts, install-screen screenshots | `src/app/manifest.ts`, `public/icon-*.png`, `public/screenshots/` |
 | Service worker: what is kept, and when it is used | `public/sw.js` (its header says it all) |
 | Registration, updates, install, offline state, for screens | `src/lib/pwa.tsx` (`usePwa()`) |
-| The "offline" and "new version" notices, the install row in the menus | `src/components/fixub/pwa-ui.tsx` |
+| The "offline" and "new version" notices, the install row and push switch in the menus | `src/components/fixub/pwa-ui.tsx` |
+| Push notifications | `src/lib/push.tsx`, `src/server/push.ts`, `src/server/web-push.ts` (see below) |
 | Reports made without a connection | `src/lib/outbox/` (next section) |
 
 **What works offline.** Online, nothing changes: every page and API answer comes from the network.
@@ -363,7 +367,7 @@ everything older versions stored.
 
 **Installing.** On Android and desktop Chrome or Edge, the browser offers it, and the phone menu has
 **Install the app**. On an iPhone or iPad there is no prompt: the same menu row explains Share → Add to
-Home Screen. Push notifications are not built yet.
+Home Screen.
 
 **Hosting.** Cloudflare serves `/offline.html` as a redirect to `/offline`; the worker stores the page
 itself, because browsers refuse a redirect as the answer to a page visit. `public/_headers` keeps
@@ -372,9 +376,35 @@ itself, because browsers refuse a redirect as the answer to a page visit. `publi
 **Testing.** The service worker only runs in a production build, so it has its own tests:
 `npm run e2e:pwa` builds the app, starts it, and checks in Chromium that it is installable, that a
 visited page and its data load offline, that signing out leaves nothing personal, that the consoles
-are never stored, the update notice, and the iPhone instructions. CI runs it as the "PWA" job.
+are never stored, the update notice, the iPhone instructions, and push (switch, a message shown as a
+notification, off after sign-out). CI runs it as the "PWA" job.
 By hand: `npm run build:next && npm start`, load a page, then switch the browser offline (DevTools →
 Network) and reload. Real phones can only be tried on the deployed site.
+
+### Push notifications
+
+Every notification of the bell (a report's status changed, it was assigned, citizens dispute a fix,
+it was hidden or restored) also arrives on the phones and computers where the person turned push on.
+
+- **Turning it on**: the menu's **Notifications on this device** switch, or **Turn on** at the top of
+  the bell. The browser asks for permission once. It is per device: a phone and a laptop are separate.
+  On an iPhone or iPad it only works once FixUB is on the Home Screen (iOS 16.4 or newer); until then
+  the switch says so.
+- **Sending**: `notify()` writes the notification in the action's transaction, then `pushLater()`
+  sends it after the response (`after()` from Next.js). Each message is read back from the database
+  first, so a change that rolled back sends nothing, and a slow push service never slows an action.
+  The text is the bell's own (`src/lib/notification-text.ts`) in the language the device had when push
+  was turned on; a tap opens the report (the console page for admins and staff).
+- **Privacy**: a message names no person, and it is encrypted for the device (RFC 8291), so Google's
+  or Apple's push service only carries it. Signing out turns push off on that device first. A device
+  someone else signs in on moves to them. Devices the push service says are gone are forgotten.
+- **Code**: `src/server/web-push.ts` encrypts and signs with WebCrypto only (the `web-push` npm
+  package needs Node APIs that Workers don't have). Subscriptions are the `push_subscriptions` table.
+
+**Setting it up.** Once per deployment: `npm run push:keys`, then put both values in Cloudflare as
+secrets (`npx wrangler secret put VAPID_PUBLIC_KEY`, then `VAPID_PRIVATE_KEY`), and run
+`npm run db:migrate` against that database. Locally, put them in `.env.local`; push only works in a
+production build (`npm run build:next && npm start`), because it needs the service worker.
 
 ## A 5-minute walk-through
 
