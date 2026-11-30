@@ -296,6 +296,12 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
 - **Don't run `npm run deploy` from your laptop.** The build copies the values of your `.env.local`
   into the Worker, so a local deploy would ship your development database URL and secret. Deploy by
   merging to `main`: Cloudflare's build has no `.env.local`.
+- **Offline support is a service worker** (`public/sw.js`, registered by `src/components/register-sw.tsx`,
+  production only). With no connection a page visit shows `public/offline.html`, and the hashed files
+  under `/_next/static/` are served from a cache once seen. Pages and `/api/*` are never cached. It is
+  off in `npm run dev`, so the end-to-end tests don't see it. To try it: `npm run build:next && npm start`,
+  load a page, then switch the browser offline (DevTools → Network) and reload. `public/_headers` keeps
+  `/sw.js` uncached so browsers pick up a new version; bump `VERSION` in `sw.js` only to discard old caches.
 - Keep `cacheComponents` and `partialPrefetching` off in `next.config.ts`: with them on, every
   page returns 500 on Workers.
 - The Worker is about 2.45 MB compressed; the free plan allows 3 MB. Check
