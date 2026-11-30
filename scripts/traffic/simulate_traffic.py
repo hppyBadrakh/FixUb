@@ -10,6 +10,8 @@ What it does
         citizen   (demo sign-in, notifications bell, "my reports")          ~12%
         staff     (demo sign-in, org dashboard, queue, activity)             ~5%
         admin     (demo sign-in, dashboard, queue filters, users, activity)  ~3%
+  * With --randomize, every day differs (volume, weekend dip, peak timing, persona mix, burstiness,
+    surges). The seed is printed, so any interesting day can be replayed with --seed.
   * Think time between requests is log-normal, like a person reading a screen.
   * It reports per-endpoint latency (p50/p95/p99), status codes and a per-hour table, so you can
     see how latency moves along the daily curve.
@@ -403,7 +405,10 @@ def main() -> int:
     ap.add_argument("--report-every", type=float, default=60, help="real seconds between progress lines")
     ap.add_argument("--log", help="append one JSON line per request to this file")
     ap.add_argument("--max-error-rate", type=float, default=0.02, help="exit 1 above this error rate")
-    ap.add_argument("--seed", type=int)
+    ap.add_argument("--seed", type=int, help="reproduce a run (the seed is always printed)")
+    ap.add_argument("--randomize", action="store_true",
+                    help="make this day different from the last: random volume, weekend dip, shifted peaks, "
+                         "jittered hours, drifting persona mix, slow burstiness and surges")
     ap.add_argument("--smoke", action="store_true", help="1 simulated hour in 1 minute at ~600 sessions/day-equivalent")
     cfg = ap.parse_args()
 
@@ -417,8 +422,9 @@ def main() -> int:
         cfg.sim_hours, cfg.speedup, cfg.daily_sessions = 1, 60, max(cfg.daily_sessions, 20000)
     if cfg.think_scale is None:
         cfg.think_scale = min(max(cfg.speedup, 1), 20)
-    if cfg.seed is not None:
-        random.seed(cfg.seed)
+    if cfg.seed is None:
+        cfg.seed = random.randrange(10**6)
+    random.seed(cfg.seed)
 
     profile = DEFAULT_HOURLY
     if cfg.profile:
@@ -427,12 +433,26 @@ def main() -> int:
         if len(profile) != 24:
             print("--profile needs exactly 24 numbers", file=sys.stderr)
             return 2
-    # sessions per simulated second = daily_sessions * weight / (sum of weights * 3600)
-    total_w = sum(profile)
-
     now_ub = datetime.now(UB_TZ)
     sim_start = now_ub if cfg.start_hour is None else now_ub.replace(
         hour=int(cfg.start_hour), minute=int((cfg.start_hour % 1) * 60), second=0, microsecond=0)
+
+    persona_weights_cfg = [w for _, w in PERSONAS]
+    day_scale = 1.0
+    if cfg.randomize:
+        cfg.spikes = True
+        day_scale = min(2.0, max(0.5, random.lognormvariate(0, 0.25)))      # busy day / slow day
+        if sim_start.weekday() >= 5:
+            day_scale *= random.uniform(0.55, 0.85)                          # weekend dip
+        shift = random.choice([-1, 0, 0, 1])                                 # peaks come an hour early/late
+        profile = [profile[(h - shift) % 24] * random.lognormvariate(0, 0.2) for h in range(24)]
+        persona_weights_cfg = [w * random.uniform(0.7, 1.4) for w in persona_weights_cfg]
+        mix = ", ".join(f"{n} {100 * w / sum(persona_weights_cfg):.0f}%" for (n, _), w in zip(PERSONAS, persona_weights_cfg))
+        print(f"Randomised day (seed {cfg.seed}): volume x{day_scale:.2f}, peak shift {shift:+d} h, mix: {mix}", flush=True)
+    else:
+        print(f"Seed {cfg.seed}", flush=True)
+    # sessions per simulated second = daily_sessions * weight / (sum of weights * 3600)
+    total_w = sum(profile)
     real_duration = cfg.sim_hours * 3600 / cfg.speedup
     peak_rate = cfg.daily_sessions * max(profile) / (total_w * 3600) * cfg.speedup
     print(f"Target {cfg.base} | {cfg.daily_sessions} sessions/day | simulating {cfg.sim_hours:g} h from "
@@ -463,7 +483,7 @@ def main() -> int:
               file=sys.stderr)
 
     persona_names = [p for p, _ in PERSONAS]
-    persona_weights = [w for _, w in PERSONAS]
+    persona_weights = persona_weights_cfg
 
     def session_job(persona: str):
         try:
@@ -476,6 +496,7 @@ def main() -> int:
 
     pool = ThreadPoolExecutor(max_workers=cfg.max_sessions)
     tick, last_report, spike_until, spike_mult = 0.2, time.monotonic(), None, 1.0
+    noise, next_noise = 1.0, sim_start  # slow multiplicative drift on top of Poisson: real traffic is burstier
     try:
         while not stop.is_set():
             elapsed = time.monotonic() - t_start
@@ -489,7 +510,11 @@ def main() -> int:
                     spike_until = sim_now + timedelta(minutes=random.uniform(5, 15))
                     spike_mult = random.uniform(3, 6)
                     print(f"[{sim_now:%a %H:%M} UB] spike x{spike_mult:.1f} until {spike_until:%H:%M}", flush=True)
-            rate = cfg.daily_sessions * hourly_weight(profile, sim_now) / (total_w * 3600) * spike_mult
+            if cfg.randomize and sim_now >= next_noise:
+                noise = min(2.5, max(0.4, math.exp(0.85 * math.log(noise) + random.gauss(0, 0.15))))
+                next_noise = sim_now + timedelta(minutes=5)
+            rate = (cfg.daily_sessions * day_scale * hourly_weight(profile, sim_now)
+                    / (total_w * 3600) * spike_mult * noise)
             for _ in range(poisson(rate * cfg.speedup * tick)):
                 with metrics.lock:
                     if metrics.sessions_started - metrics.sessions_done >= cfg.max_sessions:
