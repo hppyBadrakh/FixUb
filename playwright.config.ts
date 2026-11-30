@@ -7,6 +7,8 @@ const baseURL = "http://localhost:3000";
 
 export default defineConfig({
   testDir: "e2e",
+  // The installed-app tests need a production build: playwright.pwa.config.ts.
+  testIgnore: ["pwa/**"],
   // One database, shared by every test: run them one after another.
   fullyParallel: false,
   workers: 1,

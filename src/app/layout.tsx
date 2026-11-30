@@ -3,7 +3,8 @@ import { Golos_Text } from "next/font/google";
 import { LangProvider } from "@/lib/i18n";
 import { FixubProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/feedback";
-import { RegisterServiceWorker } from "@/components/register-sw";
+import { PwaStatus } from "@/components/fixub/pwa-ui";
+import { PwaProvider } from "@/lib/pwa";
 import { OutboxProvider } from "@/lib/outbox/provider";
 import "./globals.css";
 
@@ -50,12 +51,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Үндсэн хэсэг рүү / Skip to content
         </a>
         <LangProvider>
-          <FixubProvider>
-            <ToastProvider>
-              <OutboxProvider>{children}</OutboxProvider>
-            </ToastProvider>
-            <RegisterServiceWorker />
-          </FixubProvider>
+          <PwaProvider>
+            <FixubProvider>
+              <ToastProvider>
+                <OutboxProvider>{children}</OutboxProvider>
+              </ToastProvider>
+              <PwaStatus />
+            </FixubProvider>
+          </PwaProvider>
         </LangProvider>
       </body>
     </html>

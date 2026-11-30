@@ -5,6 +5,7 @@ import { useSWRConfig } from "swr";
 import { PUBLIC_REFRESH_MS, useApi, useLiveApi } from "./api/hooks";
 import type { ActivityResponse, CategoriesResponse, MeResponse, OrganizationsResponse, ReportsResponse, SessionUser, StaffResponse } from "./api/types";
 import { authClient } from "./auth-client";
+import { forgetPrivateData } from "./pwa";
 import { makeCatalog, type Catalog } from "./catalog";
 import { storeActions, type StoreActions } from "./store-actions";
 import type { AppState, Report, User } from "./types";
@@ -81,11 +82,16 @@ function changedIds(prev: AppState, next: AppState): string[] {
 
 /** Shown instead of the app when the server can't serve it at all. */
 function Unavailable({ unreachable, onRetry }: { unreachable: boolean; onRetry: () => void }) {
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
   return (
     <main className="mx-auto max-w-lg px-4 py-24 text-center">
-      <h1 className="text-title-2 font-[650]">{unreachable ? "Сервертэй холбогдож чадсангүй" : "Сервер тохируулагдаагүй байна"}</h1>
+      <h1 className="text-title-2 font-[650]">
+        {offline ? "Интернэт холболт алга" : unreachable ? "Сервертэй холбогдож чадсангүй" : "Сервер тохируулагдаагүй байна"}
+      </h1>
       <p className="mt-2 text-body text-ink-muted">
-        {unreachable
+        {offline
+          ? "You're offline, and this page hasn't been opened on this phone before. Check your connection and try again."
+          : unreachable
           ? "The server can't be reached. Check your connection and try again."
           : "This server has no database or sign-in secret configured (DATABASE_URL, BETTER_AUTH_SECRET). See the README."}
       </p>
@@ -208,6 +214,8 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const signOut = useCallback(async () => {
     await authClient.signOut().catch(() => {});
+    // A shared phone must not keep this person's reports for whoever comes next.
+    await forgetPrivateData().catch(() => {});
     await refresh();
   }, [refresh]);
 

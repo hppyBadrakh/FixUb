@@ -13,6 +13,8 @@
 # testing
 /coverage
 /test-results/
+/test-results-pwa/
+/playwright-report-pwa/
 /playwright-report/
 
 # next.js

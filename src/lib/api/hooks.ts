@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR, { type SWRConfiguration } from "swr";
 import { changedIds, type Stamps } from "./fresh";
 import type { ErrorCode } from "@/server/errors";
+import { LIVE_DATA_EVENT, SAVED_DATA_EVENT } from "@/lib/pwa";
 import type { ApiEnvelope } from "./types";
 
 export const LIVE_REFRESH_MS = 15_000;
@@ -44,6 +45,11 @@ export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> 
     res = await fetch(path, { credentials: "same-origin", ...init, headers: { Accept: "application/json", ...init?.headers } });
   } catch {
     throw new ApiError("internal", "Network error: the server can't be reached.", 0);
+  }
+  // An answer the service worker served from its saved copy (no connection) says when it was saved.
+  if (typeof window !== "undefined") {
+    const savedAt = Number(res.headers.get("x-fixub-saved-at"));
+    window.dispatchEvent(savedAt ? new CustomEvent(SAVED_DATA_EVENT, { detail: savedAt }) : new Event(LIVE_DATA_EVENT));
   }
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || !body || body.error) {
