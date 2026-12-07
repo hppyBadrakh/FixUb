@@ -69,7 +69,7 @@ ADMINS = ["u-admin"]
 
 # Ulaanbaatar map extent the public map is panned around in.
 UB_BOX = (106.75, 47.82, 107.10, 47.98)
-STATUSES = ["reported", "acknowledged", "in_progress", "resolved"]
+STATUSES = ["reported", "investigating", "in_progress", "resolved", "closed"]  # src/server/schemas/operations.ts
 
 
 # --------------------------------------------------------------------------- metrics
