@@ -5,8 +5,6 @@ interface __BaseEnv_CloudflareEnv {
 	PHOTOS: R2Bucket;
 	DB: D1Database;
 	ASSETS: Fetcher;
-	DATABASE_URL: string;
-	DATABASE_WS_PROXY: string;
 	BETTER_AUTH_SECRET: string;
 	BETTER_AUTH_URL: string;
 	DEMO_LOGIN: string;
@@ -22,8 +20,6 @@ declare namespace Cloudflare {
 		PHOTOS: R2Bucket;
 		DB: D1Database;
 		ASSETS: Fetcher;
-		DATABASE_URL: string;
-		DATABASE_WS_PROXY: string;
 		BETTER_AUTH_SECRET: string;
 		BETTER_AUTH_URL: string;
 		DEMO_LOGIN: string;
@@ -38,7 +34,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "DATABASE_URL" | "DATABASE_WS_PROXY" | "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL" | "DEMO_LOGIN" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL" | "DEMO_LOGIN" | "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">> {}
 }
 declare module "*.txt" {
 	const value: string;

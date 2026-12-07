@@ -577,8 +577,11 @@ are rate limited per user.
 Today every merge to `main` goes straight to the live site, after CI (lint, build, the server
 tests and the browser tests). To get a place to try things first:
 
-1. Create a second D1 database (`npx wrangler d1 create fixub-staging`) and apply the
-   migrations to it (`wrangler d1 migrations apply`).
+1. Create a second D1 database (`npx wrangler d1 create fixub-staging`), add an `env.staging`
+   block to `wrangler.jsonc` whose `d1_databases` entry binds it as `DB` (its `database_name`,
+   `database_id` and `"migrations_dir": "drizzle"`, like `env.dev`), and apply the migrations to
+   it: `npx wrangler d1 migrations apply DB --env staging --remote` (the same form as
+   `db:migrate:dev`; without the `env.staging` block the name does not resolve).
 2. Cloudflare dashboard: create a second Worker (`fixub-staging`) with Workers Builds connected
    to a `staging` Git branch, the same build and deploy commands, and its own variables:
    its own D1 binding `DB` (the staging database), `BETTER_AUTH_SECRET` (a new one), `BETTER_AUTH_URL`

@@ -24,7 +24,7 @@ import {
   type SqlValue,
   type TableName,
 } from "./neon-transform";
-import { executeD1 } from "./wrangler-d1";
+import { executeD1, parseD1Rows } from "./wrangler-d1";
 
 import { WRANGLER_FLAGS as TARGETS, type Target } from "./env";
 
@@ -36,8 +36,7 @@ function arg(name: string): string | undefined {
 /** One SELECT against D1 through wrangler; the result rows. */
 function d1Query(target: Target, sql: string): Record<string, number>[] {
   const out = executeD1(target, ["--json", "--command", sql]);
-  const parsed = JSON.parse(out.slice(out.indexOf("["))) as { results: Record<string, number>[] }[];
-  return parsed[0].results;
+  return parseD1Rows<Record<string, number>>(out);
 }
 
 function d1Counts(target: Target): { tables: Record<string, number>; counter: number } {
