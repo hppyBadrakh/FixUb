@@ -1,6 +1,6 @@
 import "server-only";
 import { asc, eq } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
 import { categories, organizationMembers, organizations, organizationUnits, users } from "@/db/schema";
 import type { Organization, User } from "@/lib/types";
 
@@ -9,7 +9,7 @@ import type { Organization, User } from "@/lib/types";
  * `Organization` shape. Ids are slugs ("org-road", "unit-road-a"). Public: these names
  * appear on every report's timeline.
  */
-export async function listOrganizations(db: Db | Tx): Promise<Organization[]> {
+export async function listOrganizations(db: Db): Promise<Organization[]> {
   const [orgs, units, owned] = await Promise.all([
     db.select().from(organizations).orderBy(asc(organizations.createdAt), asc(organizations.slug)),
     db.select().from(organizationUnits).orderBy(asc(organizationUnits.sortOrder), asc(organizationUnits.slug)),
@@ -28,7 +28,7 @@ export async function listOrganizations(db: Db | Tx): Promise<Organization[]> {
 }
 
 /** The people who work for an organization, for the admin's organizations page. */
-export async function listStaff(db: Db | Tx): Promise<User[]> {
+export async function listStaff(db: Db): Promise<User[]> {
   const rows = await db
     .select({
       id: users.id,

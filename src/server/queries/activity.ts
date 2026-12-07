@@ -1,6 +1,6 @@
 import "server-only";
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import { and, desc, eq, inArray, type SQL } from "drizzle-orm";
+import type { Db } from "@/db/client";
 import { auditEvents, moderationFlags, organizations, reportConfirmations, reports, reportStatusEvents } from "@/db/schema";
 import { ROLE_LABEL } from "@/lib/meta";
 import type { ActivityEvent, Bi, Priority } from "@/lib/types";
@@ -30,7 +30,7 @@ export interface ActivityOptions {
   withFlags?: boolean;
 }
 
-export async function loadActivity(db: Db | Tx, { scope, limit, withFlags = false }: ActivityOptions): Promise<ActivityEvent[]> {
+export async function loadActivity(db: Db, { scope, limit, withFlags = false }: ActivityOptions): Promise<ActivityEvent[]> {
   // Each source gives its newest `limit` rows; the newest `limit` of all of them are among those.
   const [orgs, statusRows, auditRows, confirmationRows, flagRows] = await Promise.all([
     db.select({ id: organizations.id, slug: organizations.slug, nameMn: organizations.nameMn, nameEn: organizations.nameEn }).from(organizations),
@@ -53,7 +53,7 @@ export async function loadActivity(db: Db | Tx, { scope, limit, withFlags = fals
     db
       .select({ id: auditEvents.id, reportId: auditEvents.targetId, action: auditEvents.action, metadata: auditEvents.metadata, at: auditEvents.createdAt })
       .from(auditEvents)
-      .innerJoin(reports, sql`${reports.id}::text = ${auditEvents.targetId}`)
+      .innerJoin(reports, eq(reports.id, auditEvents.targetId))
       .where(and(scope, eq(auditEvents.targetType, "report"), inArray(auditEvents.action, FEED_ACTIONS)))
       .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
       .limit(limit),

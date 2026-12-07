@@ -1,6 +1,7 @@
 // One error type for the whole server. Throw an AppError anywhere below a route handler or a
 // server action; `api()` (src/server/api.ts) turns it into an HTTP response and `action()`
 // (src/server/action.ts) into `{ ok: false, error }`, which the screens show a text for.
+import { DrizzleQueryError } from "drizzle-orm";
 import type { ActionError } from "@/lib/domain/rules";
 
 /** The rule violations (src/lib/domain/rules.ts), plus the errors only a server can produce. */
@@ -76,16 +77,31 @@ export function toErrorBody(err: unknown): ErrorBody & { status: number } {
   return { code: "internal", message: DEFAULT_MESSAGE.internal!, status: 500 };
 }
 
-/** Postgres error code of a failed query (drizzle wraps the driver's error in `cause`). */
-export function pgErrorCode(err: unknown): string | undefined {
-  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
-    if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return e.code;
+/** Which kind of constraint refused a write. `guard` is a failed `expect()` of `atomically()`. */
+export type ConstraintKind = "unique" | "foreign_key" | "check" | "guard";
+
+// D1 reports a constraint only in the message text (e.g. "D1_ERROR: UNIQUE constraint failed:
+// reports.ref: SQLITE_CONSTRAINT"). The guard is tested before the generic CHECK because it is
+// a CHECK too: the one on `guards`, named guard_failed.
+const CONSTRAINT_MESSAGES: [string, ConstraintKind][] = [
+  ["UNIQUE constraint failed", "unique"],
+  ["FOREIGN KEY constraint failed", "foreign_key"],
+  ["CHECK constraint failed: guard_failed", "guard"],
+  ["CHECK constraint failed", "check"],
+];
+
+/**
+ * The constraint a failed query broke, or undefined for any other error. A single query's error
+ * comes wrapped by drizzle (the D1 error is its `cause`); a batch's error is the D1 error itself.
+ */
+export function constraintKind(err: unknown): ConstraintKind | undefined {
+  for (let e = err as { message?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
+    // drizzle's wrapper repeats the query's parameters in its message, and those can be text
+    // someone typed. Only the D1 errors below it describe what actually failed.
+    if (e instanceof DrizzleQueryError || typeof e.message !== "string") continue;
+    const message = e.message;
+    const match = CONSTRAINT_MESSAGES.find(([text]) => message.includes(text));
+    if (match) return match[1];
   }
   return undefined;
 }
-
-export const PG = {
-  uniqueViolation: "23505",
-  foreignKeyViolation: "23503",
-  checkViolation: "23514",
-} as const;

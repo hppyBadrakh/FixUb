@@ -19,7 +19,33 @@
     "enabled": true
   },
   // Photos (Cloudflare R2), read in src/server/photos.ts as env.PHOTOS. `npm run dev` gets a
-  // simulated bucket on disk (.wrangler/), never the real one. Photos stored in Postgres before
-  // the bucket existed (table photo_blobs) move here the first time each is read.
-  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "fixub-photos" }]
+  // simulated bucket on disk (.wrangler/), never the real one.
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "fixub-photos" }],
+  // The database (Cloudflare D1), read as env.DB. Migrations are the SQL files in drizzle/.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fixub",
+      "database_id": "69f4c350-6ea5-4c56-845f-315e1c8a5676",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "env": {
+    // Environments do not inherit bindings, so everything is repeated here. The dev database is
+    // always the remote one. The service name is the worker's own name, as above.
+    "dev": {
+      "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+      "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "fixub-dev" }],
+      "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "fixub-photos" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fixub-dev",
+          "database_id": "8398e093-5780-4f15-843e-4d85cdc15b13",
+          "migrations_dir": "drizzle",
+          "remote": true
+        }
+      ]
+    }
+  }
 }

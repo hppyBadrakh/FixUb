@@ -1,15 +1,17 @@
 // Photo upload: what the server accepts, who can attach a photo, and who can see it.
-import { eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { GET as servePhoto } from "@/app/api/v1/photos/[id]/route";
 import { POST as upload } from "@/app/api/v1/photos/route";
-import { photoBlobs, reportImages, reports } from "@/db/schema";
+import { reportImages, reports, reportStatusEvents } from "@/db/schema";
 import type { UploadedPhoto } from "@/lib/api/types";
+import { atomically } from "@/server/atomic";
 import { withDb } from "@/server/db";
 import { AppError } from "@/server/errors";
-import { attachReportPhotos, PHOTO_MAX_BYTES, readJpegSize } from "@/server/photos";
-import { as, hasDatabase, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { attachCompletionPhoto, attachReportPhotos, PHOTO_MAX_BYTES, readJpegSize, storePhoto } from "@/server/photos";
+import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { bucketObjects, cleanUpPhotos, jpeg, publicPhoto, r2, rememberPhoto, uploadedBy } from "./helpers/photos";
+import { cleanUpReports, makeReport } from "./helpers/reports";
 
 describe("readJpegSize", () => {
   it("reads the size from a JPEG's frame header", () => {
@@ -47,7 +49,7 @@ async function refusalOf(promise: Promise<unknown>): Promise<string | null> {
   }
 }
 
-describe.skipIf(!hasDatabase)("photo upload", () => {
+describe("photo upload", () => {
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
 
@@ -66,31 +68,17 @@ describe.skipIf(!hasDatabase)("photo upload", () => {
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(bytes);
   });
 
-  it("without an R2 bucket, keeps the photo in the database; with one, moves it there on first read", async () => {
+  it("photos need the R2 binding", async () => {
+    const photoRows = async () => (await withDb((db) => db.select({ n: count() }).from(reportImages)))[0].n;
+    const before = await photoRows();
     r2.bound = false;
     try {
-      const bytes = jpeg(800, 600, 20_000);
-      const before = bucketObjects.size;
-      const res = await post("citizen", bytes);
-      expect(res.status).toBe(200);
-      expect(bucketObjects.size).toBe(before);
-      const served = await get("citizen", res.data!.id);
-      expect(served.status).toBe(200);
-      expect(new Uint8Array(await served.arrayBuffer())).toEqual(bytes);
-      // Once the bucket appears, the first read moves the photo there and empties the table row.
-      const key = `photos/${res.data!.id}.jpg`;
-      const inTable = () => withDb(async (db) => (await db.select({ key: photoBlobs.storageKey }).from(photoBlobs).where(eq(photoBlobs.storageKey, key))).length);
-      expect(await inTable()).toBe(1);
-      r2.bound = true;
-      const moved = await get("citizen", res.data!.id);
-      expect(moved.status).toBe(200);
-      expect(new Uint8Array(await moved.arrayBuffer())).toEqual(bytes);
-      expect(bucketObjects.get(key)).toEqual(bytes);
-      expect(await inTable()).toBe(0);
-      expect((await get("citizen", res.data!.id)).status).toBe(200);
+      expect(await refusalOf(withDb((db) => storePhoto(db, { id: PERSONAS.citizen }, jpeg())))).toBe("not_configured");
+      expect(await post("citizen", jpeg())).toMatchObject({ status: 503, error: { code: "not_configured" } });
     } finally {
       r2.bound = true;
     }
+    expect(await photoRows()).toBe(before);
   });
 
   it("refuses a file that isn't a JPEG, even when it says it is", async () => {
@@ -111,7 +99,7 @@ describe.skipIf(!hasDatabase)("photo upload", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("who can see a photo", () => {
+describe("who can see a photo", () => {
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
 
@@ -148,22 +136,22 @@ describe.skipIf(!hasDatabase)("who can see a photo", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("attaching photos to a report", () => {
+describe("attaching photos to a report", () => {
+  afterAll(cleanUpReports);
   afterAll(cleanUpPhotos);
 
   const citizen = { id: PERSONAS.citizen };
+  const notSaved = new Error("checked, never saved");
   const attach = (actor: { id: string }, reportId: string, ids: string[]) =>
-    // Rolled back every time: these checks must not leave photos on a seeded report.
+    // plan ends by throwing, so nothing is ever written: these checks must not leave photos on a seeded report.
     withDb((db) =>
-      db.transaction(async (tx) => {
-        await attachReportPhotos(tx, actor, reportId, ids);
-        const rows = await tx.select().from(reportImages).where(eq(reportImages.reportId, reportId));
-        tx.rollback();
-        return rows;
+      atomically(db, async (w) => {
+        await attachReportPhotos(db, w, actor, reportId, ids);
+        throw notSaved;
       }),
     ).catch((err: unknown) => {
-      if (err instanceof AppError) throw err;
-      return null; // the deliberate rollback
+      if (err === notSaved) return null;
+      throw err;
     });
 
   it("refuses a photo someone else uploaded, one already used, a repeat and a made-up id", async () => {
@@ -176,5 +164,49 @@ describe.skipIf(!hasDatabase)("attaching photos to a report", () => {
     expect(await refusalOf(attach(citizen, reportId, [mine, mine]))).toBe("invalid_input");
     expect(await refusalOf(attach(citizen, reportId, ["not-an-id"]))).toBe("invalid_input");
     expect(await refusalOf(attach(citizen, reportId, [mine, mine, mine, mine]))).toBe("too_many_photos");
+  });
+
+  it("refuses a photo that was attached elsewhere between the check and the save", async () => {
+    const target = await makeReport();
+    const elsewhere = await makeReport();
+    const photoId = await uploadedBy("citizen");
+    let runs = 0;
+    const refusal = await refusalOf(
+      withDb((db) =>
+        atomically(db, async (w) => {
+          runs++;
+          await attachReportPhotos(db, w, citizen, target, [photoId]);
+          // Someone else's write, landing after the check and before this batch.
+          if (runs === 1) await db.update(reportImages).set({ reportId: elsewhere }).where(eq(reportImages.id, photoId));
+        }),
+      ),
+    );
+    expect(refusal).toBe("invalid_input");
+    expect(runs).toBe(2);
+    const [photo] = await withDb((db) => db.select({ reportId: reportImages.reportId }).from(reportImages).where(eq(reportImages.id, photoId)));
+    expect(photo.reportId).toBe(elsewhere);
+  });
+
+  it("puts a completion photo on the report's newest status event, once", async () => {
+    const reportId = await makeReport({ org: "org-road", status: "in_progress" });
+    const photoId = await uploadedBy("roadStaff");
+    const staff = { id: PERSONAS.roadStaff };
+    await withDb((db) =>
+      atomically(db, async (w) => {
+        w.add(db.insert(reportStatusEvents).values({ reportId, fromStatus: "in_progress", toStatus: "resolved", actorId: staff.id, actorKind: "org_staff" }));
+        await attachCompletionPhoto(db, w, staff, reportId, photoId);
+      }),
+    );
+    const [event] = await withDb((db) =>
+      db.select({ id: reportStatusEvents.id }).from(reportStatusEvents).where(eq(reportStatusEvents.reportId, reportId)).orderBy(desc(reportStatusEvents.id)).limit(1),
+    );
+    const [photo] = await withDb((db) =>
+      db.select({ reportId: reportImages.reportId, statusEventId: reportImages.statusEventId, position: reportImages.position }).from(reportImages).where(eq(reportImages.id, photoId)),
+    );
+    expect(photo).toEqual({ reportId, statusEventId: event.id, position: 0 });
+
+    const again = withDb((db) => atomically(db, (w) => attachCompletionPhoto(db, w, staff, reportId, photoId)));
+    expect(await refusalOf(again)).toBe("invalid_input");
+    expect(await refusalOf(withDb((db) => atomically(db, (w) => attachCompletionPhoto(db, w, { id: PERSONAS.citizen }, reportId, "not-an-id"))))).toBe("invalid_input");
   });
 });

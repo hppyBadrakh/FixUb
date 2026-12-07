@@ -1,6 +1,6 @@
 import "server-only";
 import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
 import { categories, reports } from "@/db/schema";
 import type { StatisticsResponse } from "@/lib/api/types";
 import { OPEN_STATUSES } from "@/lib/meta";
@@ -14,7 +14,7 @@ import { wherePublic } from "./reports";
  * (./dashboard.ts, same definitions as src/lib/domain/metrics.ts); on top come the three
  * breakdowns only this page shows.
  */
-export async function loadStatistics(db: Db | Tx, { now, days }: { now: number; days: number }): Promise<StatisticsResponse> {
+export async function loadStatistics(db: Db, { now, days }: { now: number; days: number }): Promise<StatisticsResponse> {
   // Only what the public can see is counted: with REVIEW_BEFORE_PUBLIC that leaves out unreviewed reports.
   const reviewed = serverEnv().reviewBeforePublic ? isNotNull(reports.priority) : undefined;
   const open = and(wherePublic(), inArray(reports.status, OPEN_STATUSES));

@@ -6,7 +6,7 @@ import { GET as statistics } from "@/app/api/v1/statistics/route";
 import type { ReportsResponse, StatisticsResponse } from "@/lib/api/types";
 import { ageBuckets, dailySeries, isOpen, summarize } from "@/lib/domain/metrics";
 import type { Report } from "@/lib/types";
-import { as, hasDatabase, signOutEveryone } from "./helpers/personas";
+import { as, signOutEveryone } from "./helpers/personas";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -23,7 +23,7 @@ const tally = (reports: Report[], key: (r: Report) => string) => {
   return out;
 };
 
-describe.skipIf(!hasDatabase)("public statistics from SQL", () => {
+describe("public statistics from SQL", () => {
   beforeAll(async () => {
     await makeReport();
     await makeReport({ org: "org-road", status: "in_progress" });

@@ -3,7 +3,7 @@
 // as a visitor, a citizen, staff, a manager and an admin. Who may do what is in permission-matrix.ts.
 import { afterAll, describe, expect, it } from "vitest";
 import type { ActionResult } from "@/server/action";
-import { as, EVERYONE, hasDatabase, ROLE_PERSONA, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, EVERYONE, ROLE_PERSONA, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpPhotos } from "./helpers/photos";
 import { cleanUpReports } from "./helpers/reports";
 import { cleanUpUsers } from "./helpers/users";
@@ -66,7 +66,7 @@ describe("the permission matrix is complete", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("server actions refuse the wrong role", () => {
+describe("server actions refuse the wrong role", () => {
   afterAll(signOutEveryone);
   afterAll(cleanUpUsers);
   afterAll(cleanUpPhotos);
@@ -101,7 +101,7 @@ describe.skipIf(!hasDatabase)("server actions refuse the wrong role", () => {
   }
 });
 
-describe.skipIf(!hasDatabase)("GET endpoints refuse the wrong role", () => {
+describe("GET endpoints refuse the wrong role", () => {
   afterAll(signOutEveryone);
   afterAll(cleanUpPhotos);
   afterAll(cleanUpReports);
@@ -158,7 +158,7 @@ describe.skipIf(!hasDatabase)("GET endpoints refuse the wrong role", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("endpoints that write refuse the wrong role", () => {
+describe("endpoints that write refuse the wrong role", () => {
   afterAll(signOutEveryone);
   afterAll(cleanUpPhotos);
 

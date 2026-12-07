@@ -2,12 +2,13 @@
 
 // Admin only: create or change an organization, its repair units and the categories it is the
 // suggested owner of. Takes the `Organization` object the organizations page edits.
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as z from "zod";
 import { auditEvents, categories, organizations, organizationUnits } from "@/db/schema";
 import { action } from "@/server/action";
 import { getActor, requireRole } from "@/server/actor";
-import { AppError, PG, pgErrorCode } from "@/server/errors";
+import { atomically } from "@/server/atomic";
+import { AppError, constraintKind } from "@/server/errors";
 import { rateLimit } from "@/server/rate-limit";
 
 // Ids are slugs. The limits match the CHECK constraints in src/db/schema.ts.
@@ -37,46 +38,57 @@ export async function saveOrganization(input: unknown) {
     if (new Set(unitSlugs).size !== unitSlugs.length) throw new AppError("invalid_input", "Two units have the same id.");
 
     try {
-      await db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(organizations)
-          .values({ slug: org.id, nameMn: org.name.mn, nameEn: org.name.en, isActive: org.isActive })
-          .onConflictDoUpdate({ target: organizations.slug, set: { nameMn: org.name.mn, nameEn: org.name.en, isActive: org.isActive } })
-          .returning({ id: organizations.id });
+      // Nothing to read first, so nothing to guard: the batch writes the organization as given.
+      await atomically(db, async (w) => {
+        // The id is used only if the slug is new: an existing organization keeps its own.
+        w.add(
+          db
+            .insert(organizations)
+            .values({ id: crypto.randomUUID(), slug: org.id, nameMn: org.name.mn, nameEn: org.name.en, isActive: org.isActive })
+            .onConflictDoUpdate({ target: organizations.slug, set: { nameMn: org.name.mn, nameEn: org.name.en, isActive: org.isActive } }),
+        );
+        // Its id, new or old, as the statement above left it.
+        const orgId = sql`(SELECT ${organizations.id} FROM ${organizations} WHERE ${organizations.slug} = ${org.id})`;
 
-        const mine = eq(organizationUnits.organizationId, row.id);
-        await tx.delete(organizationUnits).where(unitSlugs.length ? and(mine, notInArray(organizationUnits.slug, unitSlugs)) : mine);
+        const mine = eq(organizationUnits.organizationId, orgId);
+        w.add(db.delete(organizationUnits).where(unitSlugs.length ? and(mine, notInArray(organizationUnits.slug, unitSlugs)) : mine));
         for (const [i, unit] of org.units.entries()) {
-          await tx
-            .insert(organizationUnits)
-            .values({ organizationId: row.id, slug: unit.id, nameMn: unit.name.mn, nameEn: unit.name.en, sortOrder: i })
-            .onConflictDoUpdate({
-              target: [organizationUnits.organizationId, organizationUnits.slug],
-              set: { nameMn: unit.name.mn, nameEn: unit.name.en, sortOrder: i },
-            });
+          w.add(
+            db
+              .insert(organizationUnits)
+              .values({ organizationId: orgId, slug: unit.id, nameMn: unit.name.mn, nameEn: unit.name.en, sortOrder: i })
+              .onConflictDoUpdate({
+                target: [organizationUnits.organizationId, organizationUnits.slug],
+                set: { nameMn: unit.name.mn, nameEn: unit.name.en, sortOrder: i },
+              }),
+          );
         }
 
         // Give up the categories that are no longer listed, then claim the listed ones.
-        const owned = eq(categories.defaultOrganizationId, row.id);
-        await tx
-          .update(categories)
-          .set({ defaultOrganizationId: null })
-          .where(org.categories.length ? and(owned, notInArray(categories.slug, org.categories)) : owned);
+        const owned = eq(categories.defaultOrganizationId, orgId);
+        w.add(
+          db
+            .update(categories)
+            .set({ defaultOrganizationId: null })
+            .where(org.categories.length ? and(owned, notInArray(categories.slug, org.categories)) : owned),
+        );
         if (org.categories.length) {
-          await tx.update(categories).set({ defaultOrganizationId: row.id }).where(inArray(categories.slug, org.categories));
+          w.add(db.update(categories).set({ defaultOrganizationId: orgId }).where(inArray(categories.slug, org.categories)));
         }
 
-        await tx.insert(auditEvents).values({
-          actorId: admin.id,
-          action: "organization.save",
-          targetType: "organization",
-          targetId: row.id,
-          metadata: { slug: org.id, units: org.units.length, categories: org.categories.length },
-        });
+        w.add(
+          db.insert(auditEvents).values({
+            actorId: admin.id,
+            action: "organization.save",
+            targetType: "organization",
+            targetId: orgId,
+            metadata: { slug: org.id, units: org.units.length, categories: org.categories.length },
+          }),
+        );
       });
     } catch (err) {
       // A removed unit still has reports assigned to it, or staff who belong to it.
-      if (pgErrorCode(err) === PG.foreignKeyViolation) throw new AppError("in_use");
+      if (constraintKind(err) === "foreign_key") throw new AppError("in_use");
       throw err;
     }
     return {};

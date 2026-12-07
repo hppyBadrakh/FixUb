@@ -1,19 +1,17 @@
 // Sign-in related screens: the notice before a first report, and the admin's Users page.
-import { existsSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { expect, test } from "@playwright/test";
-import { createDb } from "../src/db/client";
+import { openDatabase } from "../scripts/db/env";
 import { users } from "../src/db/schema";
 import { signInAs, USERS } from "./helpers";
 
 /** Makes the sample "other citizen" someone who has never accepted the notice. */
 async function forgetConsent(userId: string) {
-  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
-  const { db, close } = createDb({ connectionString: process.env.DATABASE_URL!.trim(), wsProxy: process.env.DATABASE_WS_PROXY?.trim() || undefined });
+  const { db, dispose } = await openDatabase("local");
   try {
     await db.update(users).set({ consentedAt: null, consentVersion: null }).where(eq(users.id, userId));
   } finally {
-    await close();
+    await dispose();
   }
 }
 

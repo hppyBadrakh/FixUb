@@ -22,8 +22,6 @@ export function serverEnv() {
       vapidPublicKey && vapidPrivateKey
         ? { publicKey: vapidPublicKey, privateKey: vapidPrivateKey, subject: value(e.VAPID_SUBJECT) ?? value(e.BETTER_AUTH_URL) ?? "https://ubfix.site" }
         : null,
-    databaseUrl: value(e.DATABASE_URL),
-    databaseWsProxy: value(e.DATABASE_WS_PROXY),
     authSecret: value(e.BETTER_AUTH_SECRET),
     authUrl: value(e.BETTER_AUTH_URL)?.replace(/\/+$/, ""),
     google: googleClientId && googleClientSecret ? { clientId: googleClientId, clientSecret: googleClientSecret } : null,

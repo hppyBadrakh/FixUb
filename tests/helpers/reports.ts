@@ -1,7 +1,18 @@
 // Report fixtures. Tests never change the seeded reports: they work on reports made here, which
 // cleanUpReports() deletes again (with everything that hangs off them).
-import { and, eq, inArray, like } from "drizzle-orm";
-import { auditEvents, categories, organizations, rateLimitBuckets, reports, reportStatusEvents, subcategories } from "@/db/schema";
+import { and, desc, eq, like, sql } from "drizzle-orm";
+import { inList } from "@/db/sql";
+import {
+  auditEvents,
+  categories,
+  organizations,
+  rateLimitBuckets,
+  reportConfirmations,
+  reports,
+  reportStatusEvents,
+  resolutionFeedback,
+  subcategories,
+} from "@/db/schema";
 import type { ReportStatus } from "@/lib/types";
 import { withDb } from "@/server/db";
 import { PERSONAS, type Persona } from "./personas";
@@ -20,16 +31,18 @@ export interface FixtureOptions {
   /** Slug of the organization it is assigned to, e.g. "org-road". */
   org?: string;
   hidden?: boolean;
+  /** Slug of a subcategory of "roads" (default "pothole"). */
+  subcategory?: string;
 }
 
 /** Inserts a report directly (no action involved) and returns its id. */
-export async function makeReport({ reporter = "otherCitizen", status = "reported", org, hidden = false }: FixtureOptions = {}): Promise<string> {
+export async function makeReport({ reporter = "otherCitizen", status = "reported", org, hidden = false, subcategory = "pothole" }: FixtureOptions = {}): Promise<string> {
   const id = await withDb(async (db) => {
     const [sub] = await db
       .select({ id: subcategories.id, categoryId: subcategories.categoryId })
       .from(subcategories)
       .innerJoin(categories, eq(categories.id, subcategories.categoryId))
-      .where(and(eq(categories.slug, "roads"), eq(subcategories.slug, "pothole")));
+      .where(and(eq(categories.slug, "roads"), eq(subcategories.slug, subcategory)));
     const [organization] = org ? await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, org)) : [];
     if (!sub || (org && !organization)) throw new Error("The seed data is missing. Run npm run db:seed.");
 
@@ -43,7 +56,8 @@ export async function makeReport({ reporter = "otherCitizen", status = "reported
         categoryId: sub.categoryId,
         subcategoryId: sub.id,
         description: "Тестийн мэдээлэл: замд том нүх гарсан байна.",
-        location: { x: PLACE.lng, y: PLACE.lat },
+        lng: PLACE.lng,
+        lat: PLACE.lat,
         addressHint: "Тест",
         district: "sukhbaatar",
         status,
@@ -60,6 +74,35 @@ export async function makeReport({ reporter = "otherCitizen", status = "reported
   });
   made.add(id);
   return id;
+}
+
+type Someone = Exclude<Persona, "signedOut">;
+
+/** "Me too" from these personas, written directly (no action involved), count included. */
+export async function addFollowers(reportId: string, ...personas: Someone[]): Promise<void> {
+  await withDb((db) =>
+    db.batch([
+      db.insert(reportConfirmations).values(personas.map((p) => ({ reportId, userId: PERSONAS[p] }))),
+      db
+        .update(reports)
+        .set({ confirmationCount: sql`(select count(*) from ${reportConfirmations} where ${reportConfirmations.reportId} = ${reports.id})` })
+        .where(eq(reports.id, reportId)),
+    ]),
+  );
+}
+
+/** A persona's answer to the latest resolution of a resolved report, written directly. */
+export async function addAnswer(reportId: string, persona: Someone, verdict: "fixed" | "not_fixed"): Promise<void> {
+  await withDb(async (db) => {
+    const [resolution] = await db
+      .select({ id: reportStatusEvents.id })
+      .from(reportStatusEvents)
+      .where(and(eq(reportStatusEvents.reportId, reportId), eq(reportStatusEvents.toStatus, "resolved")))
+      .orderBy(desc(reportStatusEvents.id))
+      .limit(1);
+    if (!resolution) throw new Error(`Report ${reportId} was never resolved: make it with makeReport({ status: "resolved" }).`);
+    await db.insert(resolutionFeedback).values({ resolutionEventId: resolution.id, userId: PERSONAS[persona], verdict });
+  });
 }
 
 /** A valid input for createReport, with a photo this persona uploaded. */
@@ -81,10 +124,10 @@ export async function cleanUpReports(): Promise<void> {
   await withDb(async (db) => {
     const ids = [...made];
     if (ids.length) {
-      await db.delete(auditEvents).where(and(eq(auditEvents.targetType, "report"), inArray(auditEvents.targetId, ids)));
+      await db.delete(auditEvents).where(and(eq(auditEvents.targetType, "report"), inList(auditEvents.targetId, ids)));
       // Duplicates point at other reports: unlink first so the order of deletion doesn't matter.
-      await db.update(reports).set({ status: "reported", closureReason: null, duplicateOfId: null, resolvedAt: null }).where(inArray(reports.id, ids));
-      await db.delete(reports).where(inArray(reports.id, ids));
+      await db.update(reports).set({ status: "reported", closureReason: null, duplicateOfId: null, resolvedAt: null }).where(inList(reports.id, ids));
+      await db.delete(reports).where(inList(reports.id, ids));
     }
     await db.delete(rateLimitBuckets).where(like(rateLimitBuckets.key, "%:user:u-%"));
   });
