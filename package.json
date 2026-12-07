@@ -18,6 +18,7 @@
     "e2e": "playwright test",
     "e2e:pwa": "playwright test --config playwright.pwa.config.ts",
     "postinstall": "node scripts/copy-maplibre-worker.mjs",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db/migrate.ts",
     "db:seed": "tsx scripts/db/seed.ts",

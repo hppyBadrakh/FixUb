@@ -1,54 +1,19 @@
 {
   "version": "7",
-  "dialect": "postgresql",
+  "dialect": "sqlite",
   "entries": [
     {
       "idx": 0,
-      "version": "7",
-      "when": 1794718363903,
-      "tag": "0000_postgis",
+      "version": "6",
+      "when": 1796613343678,
+      "tag": "0000_daily_redwing",
       "breakpoints": true
     },
     {
       "idx": 1,
-      "version": "7",
-      "when": 1794718371889,
-      "tag": "0001_schema",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1794718385392,
-      "tag": "0002_report_geography_index",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1795273704294,
-      "tag": "0003_photo_uploads",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1795334916105,
-      "tag": "0004_photo_blobs",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1795424261202,
-      "tag": "0005_notifications_disputed",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1796018555352,
-      "tag": "0006_push_subscriptions",
+      "version": "6",
+      "when": 1796613350075,
+      "tag": "0001_counters",
       "breakpoints": true
     }
   ]
