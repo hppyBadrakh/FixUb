@@ -84,14 +84,19 @@ async function main() {
   const rows: Partial<Record<TableName, Record<string, SqlValue>[]>> = {};
   const neonCounts: Record<string, number> = {};
   let counter: number;
+  // Every read goes through one client in one REPEATABLE READ transaction, so the tables, the
+  // photo check and the counts they are verified against are the same snapshot. Without it a
+  // report created mid-copy could appear in one table and not in another.
+  const client = await pool.connect();
   try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const present = new Set(
-      (await pool.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`)).rows.map(
+      (await client.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`)).rows.map(
         (r) => r.table_name as string,
       ),
     );
     if (present.has("photo_blobs")) {
-      const blobs = await pool.query(`SELECT count(*)::int AS n FROM photo_blobs`);
+      const blobs = await client.query(`SELECT count(*)::int AS n FROM photo_blobs`);
       if (blobs.rows[0].n > 0) {
         throw new Error(`photo_blobs has ${blobs.rows[0].n} rows: photos in the database are not copied, they belong in R2.`);
       }
@@ -101,15 +106,24 @@ async function main() {
         console.log(`Note: ${table} does not exist in Neon; treated as empty.`);
         rows[table] = [];
       } else {
-        const result = await pool.query(sourceSelect(table));
+        const result = await client.query(sourceSelect(table));
         const converted = result.rows.map((r) => toD1Row(table, r));
         rows[table] = table === "reports" ? orderReports(converted as never[]) : converted;
       }
+      // Counted from the rows just read, i.e. from the snapshot, never from a second query.
       neonCounts[table] = rows[table]!.length;
     }
-    const seq = await pool.query(`SELECT last_value, is_called FROM report_ref_seq`);
+    // A sequence is not transactional: this is its value now, which can be newer than the
+    // snapshot (reports created after it began) but never older. The counter may therefore
+    // skip a number, and is never below the highest copied reference, so no reference is reused.
+    const seq = await client.query(`SELECT last_value, is_called FROM report_ref_seq`);
     counter = counterValue(seq.rows[0]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
   } finally {
+    client.release();
     await pool.end();
   }
 
