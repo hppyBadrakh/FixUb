@@ -8,7 +8,7 @@ import type { UploadedPhoto } from "@/lib/api/types";
 import { withDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { attachReportPhotos, PHOTO_MAX_BYTES, readJpegSize } from "@/server/photos";
-import { as, hasDatabase, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { bucketObjects, cleanUpPhotos, jpeg, publicPhoto, r2, rememberPhoto, uploadedBy } from "./helpers/photos";
 
 describe("readJpegSize", () => {
@@ -47,7 +47,7 @@ async function refusalOf(promise: Promise<unknown>): Promise<string | null> {
   }
 }
 
-describe.skipIf(!hasDatabase)("photo upload", () => {
+describe("photo upload", () => {
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
 
@@ -111,7 +111,7 @@ describe.skipIf(!hasDatabase)("photo upload", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("who can see a photo", () => {
+describe("who can see a photo", () => {
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
 
@@ -148,7 +148,7 @@ describe.skipIf(!hasDatabase)("who can see a photo", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("attaching photos to a report", () => {
+describe("attaching photos to a report", () => {
   afterAll(cleanUpPhotos);
 
   const citizen = { id: PERSONAS.citizen };

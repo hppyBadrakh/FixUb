@@ -17,7 +17,7 @@ import type { ActionResult } from "@/server/action";
 import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { assignReport, changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { createReport, flagReport, setVerdict, toggleMeToo } from "@/server/actions/reports-citizen";
-import { as, hasDatabase, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpPhotos, uploadedBy } from "./helpers/photos";
 import { cleanUpReports, makeReport, newReportInput, PLACE, rememberReport } from "./helpers/reports";
 
@@ -52,7 +52,7 @@ async function create(persona: Exclude<Persona, "signedOut">, change: object = {
   return { input, result };
 }
 
-describe.skipIf(!hasDatabase)("creating a report", () => {
+describe("creating a report", () => {
   afterAll(cleanUpReports);
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
@@ -112,7 +112,7 @@ describe.skipIf(!hasDatabase)("creating a report", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("the public list stays a bounded size", () => {
+describe("the public list stays a bounded size", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
 
@@ -145,7 +145,7 @@ describe.skipIf(!hasDatabase)("the public list stays a bounded size", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("the full loop: report → priority → assign → resolve → confirm", () => {
+describe("the full loop: report → priority → assign → resolve → confirm", () => {
   afterAll(cleanUpReports);
   afterAll(cleanUpPhotos);
   afterAll(signOutEveryone);
@@ -281,7 +281,7 @@ describe.skipIf(!hasDatabase)("the full loop: report → priority → assign →
   });
 });
 
-describe.skipIf(!hasDatabase)("me too", () => {
+describe("me too", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
 
@@ -298,7 +298,7 @@ describe.skipIf(!hasDatabase)("me too", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("flags and moderation", () => {
+describe("flags and moderation", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
 
@@ -329,7 +329,7 @@ describe.skipIf(!hasDatabase)("flags and moderation", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("queue filters and sorting", () => {
+describe("queue filters and sorting", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
 
@@ -374,7 +374,7 @@ describe.skipIf(!hasDatabase)("queue filters and sorting", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("REVIEW_BEFORE_PUBLIC: a report is public only after an admin reviewed it", () => {
+describe("REVIEW_BEFORE_PUBLIC: a report is public only after an admin reviewed it", () => {
   const before = process.env.REVIEW_BEFORE_PUBLIC;
   afterAll(() => {
     if (before === undefined) delete process.env.REVIEW_BEFORE_PUBLIC;

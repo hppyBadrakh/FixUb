@@ -5,7 +5,6 @@ import { rateLimitBuckets } from "@/db/schema";
 import { withDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { RATE_LIMITS, rateLimit } from "@/server/rate-limit";
-import { hasDatabase } from "./helpers/personas";
 
 // Made-up users: buckets have no foreign key, and nothing here touches a real user's count.
 const PREFIX = `test-${Date.now().toString(36)}-`;
@@ -26,7 +25,7 @@ async function refusalOf(promise: Promise<void>): Promise<AppError | null> {
   }
 }
 
-describe.skipIf(!hasDatabase)("rateLimit", () => {
+describe("rateLimit", () => {
   beforeAll(cleanUp);
   afterAll(cleanUp);
 

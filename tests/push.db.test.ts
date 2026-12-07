@@ -7,7 +7,7 @@ import { notifications, pushSubscriptions, reports } from "@/db/schema";
 import { withDb } from "@/server/db";
 import { deliverPush, removeSubscription, saveSubscription } from "@/server/push";
 import { generateVapidKeys, type Vapid } from "@/server/web-push";
-import { hasDatabase, PERSONAS } from "./helpers/personas";
+import { PERSONAS } from "./helpers/personas";
 import { browserSide, decrypt } from "./helpers/push";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
@@ -37,7 +37,6 @@ afterEach(() => {
 
 afterAll(async () => {
   vi.unstubAllGlobals();
-  if (!hasDatabase) return;
   await withDb((db) => db.delete(pushSubscriptions).where(like(pushSubscriptions.endpoint, `https://push.example.test/${run}/%`)));
   await cleanUpReports();
 });
@@ -52,7 +51,7 @@ async function devicesOf(userId: string) {
   return withDb((db) => db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)));
 }
 
-describe.skipIf(!hasDatabase)("push messages", () => {
+describe("push messages", () => {
   it("reaches the person's device, in its language, and opens the right page", async () => {
     const reportId = await makeReport({ reporter: "citizen" });
     const [report] = await withDb((db) => db.select({ ref: reports.ref }).from(reports).where(eq(reports.id, reportId)));

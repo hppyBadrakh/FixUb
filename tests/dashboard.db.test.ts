@@ -8,7 +8,7 @@ import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
 import type { DashboardResponse } from "@/lib/api/types";
 import { ageBuckets, dailySeries, isOpen, summarize } from "@/lib/domain/metrics";
 import type { Report } from "@/lib/types";
-import { as, hasDatabase, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -59,7 +59,7 @@ function expectSame(fromSql: DashboardResponse, browser: ReturnType<typeof inBro
   expect(byKey(fromSql.workload)).toEqual(byKey(browser.workload));
 }
 
-describe.skipIf(!hasDatabase)("dashboard numbers from SQL", () => {
+describe("dashboard numbers from SQL", () => {
   beforeAll(async () => {
     // Besides the seeded reports: one of each kind the numbers treat differently.
     await makeReport(); // waiting, nobody assigned

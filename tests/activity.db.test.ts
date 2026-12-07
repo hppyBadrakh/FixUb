@@ -8,7 +8,7 @@ import type { ActionResult } from "@/server/action";
 import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { flagReport, toggleMeToo } from "@/server/actions/reports-citizen";
-import { as, hasDatabase, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -24,7 +24,7 @@ function ok<T extends object>(result: ActionResult<T>): T {
   return result as T & { ok: true };
 }
 
-describe.skipIf(!hasDatabase)("activity feed from the database", () => {
+describe("activity feed from the database", () => {
   let road: string;
   let light: string;
 

@@ -30,9 +30,6 @@ export const ROLE_PERSONA: Record<Role, Persona> = {
 };
 export const EVERYONE: Persona[] = ["signedOut", "citizen", "roadStaff", "roadManager", "admin"];
 
-/** Without a database (and the demo login) these tests can't run; they are skipped locally. */
-export const hasDatabase = !!process.env.DATABASE_URL?.trim();
-
 const cookies = new Map<string, string>();
 
 async function signIn(userId: string): Promise<string> {

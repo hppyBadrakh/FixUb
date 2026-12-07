@@ -9,6 +9,7 @@ import * as schema from "@/db/schema";
 import { DEMO_USERS } from "@/lib/data/sample-users";
 import { serverEnv } from "./env";
 import { AppError } from "./errors";
+import { searchKey } from "./queries/accounts";
 
 /** The seeded personas the demo login may sign in as. Nobody else, ever. */
 export const DEMO_USER_IDS: readonly string[] = DEMO_USERS.map((u) => u.id);
@@ -47,9 +48,11 @@ function demoLogin() {
 /**
  * Builds Better Auth for one request (it needs that request's database connection).
  *
- * - Users, sessions, accounts and verifications live in our Postgres (src/db/schema.ts).
+ * - Users, sessions, accounts and verifications live in our D1 database (src/db/schema.ts).
  * - Google sign-in is on when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
  * - New users are citizens. `platform_role` can't be set from the client.
+ * - `name_search` (the lower-cased name the Users-page search looks at) is filled in here, for every
+ *   way a user gets created or renamed, because SQLite's own lower() leaves Cyrillic alone.
  */
 export function createAuth(db: Db) {
   const env = serverEnv();
@@ -63,11 +66,18 @@ export function createAuth(db: Db) {
     secret: env.authSecret,
     // Without BETTER_AUTH_URL, Better Auth uses the origin of the incoming request.
     baseURL: env.authUrl,
-    database: drizzleAdapter(db, { provider: "pg", usePlural: true, schema }),
+    database: drizzleAdapter(db, { provider: "sqlite", usePlural: true, schema }),
     socialProviders: env.google ? { google: { clientId: env.google.clientId, clientSecret: env.google.clientSecret } } : {},
     user: {
       additionalFields: {
         platformRole: { type: "string", required: false, defaultValue: "citizen", input: false },
+        nameSearch: { type: "string", required: false, defaultValue: "", input: false },
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: { before: async (user) => ({ data: { ...user, nameSearch: searchKey(user.name) } }) },
+        update: { before: async (user) => (user.name === undefined ? undefined : { data: { ...user, nameSearch: searchKey(user.name) } }) },
       },
     },
     plugins: env.demoLogin ? [demoLogin()] : [],

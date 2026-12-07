@@ -6,8 +6,10 @@ import { organizationMembers, organizations, reportConfirmations, reportImages, 
 import type { Account, AccountsResponse } from "@/lib/api/types";
 import { deleteUser, setUserAccess, setUserBanned } from "@/server/actions/users";
 import { getActor } from "@/server/actor";
+import { createAuth } from "@/server/auth";
 import { withDb } from "@/server/db";
-import { as, hasDatabase, PERSONAS, signOutEveryone } from "./helpers/personas";
+import { listAccounts } from "@/server/queries/accounts";
+import { as, PERSONAS, signOutEveryone } from "./helpers/personas";
 import { storePhoto } from "@/server/photos";
 import { bucketObjects, cleanUpPhotos, jpeg } from "./helpers/photos";
 import { cleanUpReports, makeReport } from "./helpers/reports";
@@ -29,7 +31,7 @@ const membershipsOf = (userId: string) =>
       .where(eq(organizationMembers.userId, userId)),
   );
 
-describe.skipIf(!hasDatabase)("user management", () => {
+describe("user management", () => {
   afterAll(cleanUpUsers);
   afterAll(signOutEveryone);
 
@@ -72,7 +74,7 @@ describe.skipIf(!hasDatabase)("user management", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("deleting an account", () => {
+describe("deleting an account", () => {
   afterAll(cleanUpUsers);
   afterAll(cleanUpReports);
   afterAll(cleanUpPhotos);
@@ -105,7 +107,7 @@ describe.skipIf(!hasDatabase)("deleting an account", () => {
   });
 });
 
-describe.skipIf(!hasDatabase)("only an owner (ADMIN_EMAILS) decides who is an admin", () => {
+describe("only an owner (ADMIN_EMAILS) decides who is an admin", () => {
   const before = process.env.ADMIN_EMAILS;
   const restore = () => {
     if (before === undefined) delete process.env.ADMIN_EMAILS;
@@ -164,7 +166,7 @@ describe.skipIf(!hasDatabase)("only an owner (ADMIN_EMAILS) decides who is an ad
   });
 });
 
-describe.skipIf(!hasDatabase)("ADMIN_EMAILS: the first admins", () => {
+describe("ADMIN_EMAILS: the first admins", () => {
   const before = process.env.ADMIN_EMAILS;
   afterEach(() => {
     if (before === undefined) delete process.env.ADMIN_EMAILS;
@@ -182,5 +184,50 @@ describe.skipIf(!hasDatabase)("ADMIN_EMAILS: the first admins", () => {
 
     const [row] = await withDb((db) => db.select({ role: users.platformRole }).from(users).where(eq(users.id, PERSONAS.citizen)));
     expect(row.role).toBe("citizen");
+  });
+});
+
+describe("account search", () => {
+  afterAll(cleanUpUsers);
+  afterAll(signOutEveryone);
+
+  const search = (q: string) => withDb((db) => listAccounts(db, q));
+
+  it("listAccounts finds Cyrillic names in any case", async () => {
+    const id = await makeUser("Батбаяр Дорж");
+    expect((await search("бат")).accounts.map((a) => a.id)).toContain(id);
+    expect((await search("ДОРЖ")).accounts.map((a) => a.id)).toContain(id);
+  });
+
+  it("listAccounts accepts an 80-character query", async () => {
+    expect(await search("ж".repeat(80))).toEqual({ accounts: [], total: 0 });
+  });
+
+  it("listAccounts treats % and _ literally", async () => {
+    const id = await makeUser("50% хөнгөлөлт");
+    const { accounts, total } = await search("%");
+    expect(accounts.map((a) => a.id)).toContain(id);
+    expect(total).toBe(accounts.length);
+    expect(accounts.every((a) => a.name.includes("%") || a.email.includes("%"))).toBe(true);
+    expect((await search("_")).accounts.every((a) => a.name.includes("_") || a.email.includes("_"))).toBe(true);
+  });
+
+  it("a Google sign-up gets name_search", async () => {
+    const id = `test-user-${crypto.randomUUID().slice(0, 12)}`;
+    const created = await withDb(async (db) =>
+      (await createAuth(db).$context).internalAdapter.createUser({ name: "Ариунаа", email: `${id}@test.fixub.invalid`, emailVerified: true }),
+    );
+    const [row] = await withDb((db) => db.select({ nameSearch: users.nameSearch }).from(users).where(eq(users.id, created.id)));
+    expect(row.nameSearch).toBe("ариунаа");
+    await withDb((db) => db.delete(users).where(eq(users.id, created.id)));
+
+    // Renaming keeps it in step.
+    const again = await withDb(async (db) =>
+      (await createAuth(db).$context).internalAdapter.createUser({ name: "Бямба", email: `${id}-2@test.fixub.invalid`, emailVerified: true }),
+    );
+    await withDb(async (db) => (await createAuth(db).$context).internalAdapter.updateUser(again.id, { name: "НАРАА" }));
+    const [renamed] = await withDb((db) => db.select({ nameSearch: users.nameSearch }).from(users).where(eq(users.id, again.id)));
+    expect(renamed.nameSearch).toBe("нараа");
+    await withDb((db) => db.delete(users).where(eq(users.id, again.id)));
   });
 });

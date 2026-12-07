@@ -4,11 +4,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import { users } from "@/db/schema";
 import { getActor } from "@/server/actor";
 import { withDb } from "@/server/db";
-import { as, cookieOf, hasDatabase, PERSONAS, signOutEveryone, withCookie } from "./helpers/personas";
+import { as, cookieOf, PERSONAS, signOutEveryone, withCookie } from "./helpers/personas";
 
 const whoAmI = () => withDb(getActor);
 
-describe.skipIf(!hasDatabase)("getActor", () => {
+describe("getActor", () => {
   afterAll(signOutEveryone);
 
   it("is null for a visitor who isn't signed in", async () => {
