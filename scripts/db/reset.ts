@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import type { Db } from "../../src/db/client";
 import { seedDatabase } from "../../src/db/seed";
-import { WRANGLER_FLAGS, main, openDatabase, targetFromArgs, type Target } from "./env";
+import { WRANGLER_FLAGS, main, openDatabase, targetFromArgs, wranglerEnv, type Target } from "./env";
 
 /** Drops every table, including d1_migrations, so the migrations run again from 0000. */
 async function dropEverything(db: Db): Promise<void> {
@@ -40,6 +40,7 @@ function applyMigrations(target: Target): void {
   const bin = join(process.cwd(), "node_modules", "wrangler", "bin", "wrangler.js");
   const run = spawnSync(process.execPath, [bin, "d1", "migrations", "apply", "DB", ...WRANGLER_FLAGS[target]], {
     stdio: "inherit",
+    env: wranglerEnv(target),
   });
   if (run.status !== 0) throw new Error("wrangler d1 migrations apply failed");
 }

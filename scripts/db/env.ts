@@ -40,9 +40,35 @@ function productionBinding(): { database_name: string; database_id: string } {
   return (JSON.parse(text) as { d1_databases: { database_name: string; database_id: string }[] }).d1_databases[0];
 }
 
+/**
+ * wrangler reads CLOUDFLARE_ENV when it is given no environment, so a shell that exports
+ * `CLOUDFLARE_ENV=dev` would turn "local" or "production" into the remote fixub-dev. The target
+ * is only what the command line said (`targetFromArgs`): for local and production the variable
+ * is ignored, by removing it while wrangler reads the config. `--env dev` passes the name
+ * explicitly, which wins over the variable. Scripts that start wrangler use `wranglerEnv()`.
+ */
+export function wranglerEnv(target: Target): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.CLOUDFLARE_ENV;
+  return target === "dev" ? { ...env, CLOUDFLARE_ENV: "dev" } : env;
+}
+
+async function withoutCloudflareEnv<T>(target: Target, open: () => Promise<T>): Promise<T> {
+  const saved = process.env.CLOUDFLARE_ENV;
+  if (target !== "dev") delete process.env.CLOUDFLARE_ENV;
+  try {
+    return await open();
+  } finally {
+    if (saved === undefined) delete process.env.CLOUDFLARE_ENV;
+    else process.env.CLOUDFLARE_ENV = saved;
+  }
+}
+
 export async function openDatabase(target: Target): Promise<OpenDatabase> {
   if (target === "local") {
-    const proxy = await getPlatformProxy<{ DB: D1Database }>({ persist: true });
+    const proxy = await withoutCloudflareEnv(target, () =>
+      getPlatformProxy<{ DB: D1Database }>({ persist: true, remoteBindings: false }),
+    );
     return {
       db: createDb(proxy.env.DB),
       label: "local D1 (.wrangler/state)",
@@ -67,7 +93,9 @@ export async function openDatabase(target: Target): Promise<OpenDatabase> {
       d1_databases: [{ binding: "DB", ...binding, remote: true }],
     }),
   );
-  const proxy = await getPlatformProxy<{ DB: D1Database }>({ configPath, remoteBindings: true });
+  const proxy = await withoutCloudflareEnv(target, () =>
+    getPlatformProxy<{ DB: D1Database }>({ configPath, remoteBindings: true }),
+  );
   return {
     db: createDb(proxy.env.DB),
     label: `${binding.database_name} (PRODUCTION, remote D1)`,
