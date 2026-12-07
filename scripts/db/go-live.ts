@@ -1,5 +1,6 @@
-// npm run db:go-live           shows what would be deleted, and deletes nothing
-// npm run db:go-live -- --yes  deletes it
+// npm run db:go-live                  shows what would be deleted, and deletes nothing
+// npm run db:go-live -- --yes         deletes it
+// Add --env dev or --remote (production) to pick the database; the default is the local one.
 //
 // Turns a database that was filled with `npm run db:seed` into an empty one for real use:
 //
@@ -7,14 +8,14 @@
 //             the sample users (…@demo.fixub.invalid) and the sample organizations ("… (demo)")
 //   kept      the category tree, real accounts and their access, real organizations
 //
-// The reference numbers start again at FX-yy-00001. This can't be undone: take a backup or a
-// Neon branch first. After it, turn the sample login off (DEMO_LOGIN) — see "Going live" in the README.
-import { count, inArray, like, or, sql } from "drizzle-orm";
+// The reference numbers start again at FX-yy-00001. This can't be undone: take a backup first
+// (`wrangler d1 export`). After it, turn the sample login off (DEMO_LOGIN) — see "Going live" in the README.
+import { count, eq, like, or } from "drizzle-orm";
 import * as s from "../../src/db/schema";
-import { main, openDatabase } from "./env";
+import { main, openDatabase, targetFromArgs } from "./env";
 
 void main(async () => {
-  const { db, close, label } = openDatabase();
+  const { db, dispose, label } = await openDatabase(targetFromArgs(process.argv));
   try {
     const sampleUsers = like(s.users.email, "%@demo.fixub.invalid");
     const sampleOrgs = or(like(s.organizations.nameEn, "%(demo)"), like(s.organizations.nameMn, "%(демо)"));
@@ -41,23 +42,21 @@ void main(async () => {
       );
     }
 
-    await db.transaction(async (tx) => {
-      // Photo bytes kept in Postgres have no foreign key to their photo: delete them by key first.
-      const keys = (await tx.select({ key: s.reportImages.storageKey }).from(s.reportImages)).map((r) => r.key);
-      if (keys.length) await tx.delete(s.photoBlobs).where(inArray(s.photoBlobs.storageKey, keys));
-      await tx.delete(s.reportImages);
+    // One batch: D1 runs it as one transaction, so a failure leaves everything as it was.
+    await db.batch([
+      db.delete(s.reportImages),
       // Duplicates point at other reports: unlink them so the delete order doesn't matter.
-      await tx.execute(sql`UPDATE ${s.reports} SET status = 'reported', closure_reason = NULL, duplicate_of_id = NULL, resolved_at = NULL`);
-      await tx.delete(s.reports); // timeline, confirmations, verdicts and flags go with them
-      await tx.delete(s.auditEvents);
-      await tx.delete(s.rateLimitBuckets);
-      await tx.delete(s.users).where(sampleUsers); // their sessions and memberships go with them
-      await tx.delete(s.organizations).where(sampleOrgs); // their units go with them; categories lose their owner
-      await tx.execute(sql`SELECT setval('report_ref_seq', 1, false)`);
-    });
+      db.update(s.reports).set({ status: "reported", closureReason: null, duplicateOfId: null, resolvedAt: null }),
+      db.delete(s.reports), // timeline, confirmations, verdicts and flags go with them
+      db.delete(s.auditEvents),
+      db.delete(s.rateLimitBuckets),
+      db.delete(s.users).where(sampleUsers), // their sessions and memberships go with them
+      db.delete(s.organizations).where(sampleOrgs), // their units go with them; categories lose their owner
+      db.update(s.counters).set({ value: 0 }).where(eq(s.counters.name, "report_ref")),
+    ]);
     console.log("\nDone. The database is empty and ready for real reports.");
     console.log("Photos stored in R2 (if the bucket is in use) are not touched: empty the bucket separately.");
   } finally {
-    await close();
+    await dispose();
   }
 });

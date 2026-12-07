@@ -1,9 +1,11 @@
-// Runs before every test file: gives the file an empty local D1 of its own, with every
-// migration applied, and replaces the things the server code takes from outside: `headers()` of
+// Runs before every test file: gives the file a local D1 of its own, with every
+// migration applied and the sample data loaded, and replaces the things the server code takes from outside: `headers()` of
 // the live Next.js request, and the Cloudflare bindings (the database `DB` and the R2 bucket
 // `PHOTOS`).
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, vi } from "vitest";
+import { createDb } from "../src/db/client";
+import { seedDatabase } from "../src/db/seed";
 import { freshDatabase } from "./helpers/d1";
 import { requestHeaders } from "./helpers/request";
 
@@ -25,6 +27,7 @@ let dispose: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   const fresh = await freshDatabase();
   database.d1 = fresh.d1;
+  await seedDatabase(createDb(fresh.d1));
   dispose = fresh.dispose;
 });
 afterAll(() => dispose?.());

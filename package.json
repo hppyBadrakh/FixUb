@@ -20,13 +20,13 @@
     "postinstall": "node scripts/copy-maplibre-worker.mjs",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx scripts/db/migrate.ts",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "db:migrate:dev": "wrangler d1 migrations apply DB --env dev --remote",
+    "db:migrate:prod": "wrangler d1 migrations apply DB --remote",
     "db:seed": "tsx scripts/db/seed.ts",
     "db:reset": "tsx scripts/db/reset.ts",
     "db:import-neon": "tsx scripts/db/import-neon.ts",
     "db:go-live": "tsx scripts/db/go-live.ts",
-    "db:up": "docker compose up -d --wait",
-    "db:down": "docker compose down",
     "push:keys": "tsx scripts/push/keys.mts"
   },
   "dependencies": {
