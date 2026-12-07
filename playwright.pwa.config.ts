@@ -1,5 +1,6 @@
 // The installed-app tests (`npm run e2e:pwa`): a production build, because the service worker
-// only registers in one (src/lib/pwa.tsx). Same needs as `npm run e2e`: database, DEMO_LOGIN=true, seed.
+// only registers in one (src/lib/pwa.tsx). Same needs as `npm run e2e`: the migrated and seeded local D1 database
+// (`npm run db:migrate && npm run db:seed`), DEMO_LOGIN=true, CLOUDFLARE_ENV unset.
 import { generateKeyPairSync } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 

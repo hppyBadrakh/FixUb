@@ -4,7 +4,7 @@
 // It converts the demo state instead of keeping a second copy of the data, so the two can't
 // drift apart. Run it with `npm run db:seed` (scripts/db/seed.ts). Node only: uses node:crypto.
 import { createHash } from "node:crypto";
-import { count, getTableColumns, sql } from "drizzle-orm";
+import { count, getTableColumns } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { buildSeedState } from "../lib/data/seed";
 import { CONSENT_VERSION } from "../lib/meta";

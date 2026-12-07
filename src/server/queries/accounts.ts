@@ -3,18 +3,13 @@ import { asc, count, desc, eq, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { organizationMembers, organizations, organizationUnits, users } from "@/db/schema";
 import type { AccountsResponse } from "@/lib/api/types";
+import { searchKey } from "@/lib/search-key";
 import { isBootstrapAdmin } from "@/server/actor";
+
+export { searchKey };
 
 /** How many accounts one answer holds; `total` says whether there are more. */
 const MAX_ACCOUNTS = 200;
-
-/**
- * What `users.name_search` holds and what a search is matched against. SQLite's lower() and LIKE
- * only fold ASCII, so Cyrillic names are lower-cased here (in JavaScript) and stored.
- */
-export function searchKey(text: string): string {
-  return text.toLowerCase();
-}
 
 /**
  * Accounts for the admin's Users page: admins first, then staff, then everyone else by newest.

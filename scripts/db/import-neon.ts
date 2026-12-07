@@ -11,7 +11,6 @@
 // git-ignored and must not be shared. D1 runs the file as one transaction, so a failure leaves
 // the target as it was. Afterwards the row counts of both sides are compared and the script
 // exits 1 on any difference. Neon is only ever read.
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Pool } from "@neondatabase/serverless";
@@ -25,32 +24,18 @@ import {
   type SqlValue,
   type TableName,
 } from "./neon-transform";
+import { executeD1 } from "./wrangler-d1";
 
-const TARGETS = {
-  local: ["--local"],
-  dev: ["--env", "dev", "--remote"],
-  production: ["--remote"],
-} as const;
-type Target = keyof typeof TARGETS;
+import { WRANGLER_FLAGS as TARGETS, type Target } from "./env";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i === -1 ? undefined : process.argv[i + 1];
 }
 
-function wrangler(args: string[]): string {
-  const bin = join(process.cwd(), "node_modules", "wrangler", "bin", "wrangler.js");
-  const run = spawnSync(process.execPath, [bin, "d1", "execute", "DB", ...args], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (run.status !== 0) throw new Error(`wrangler failed:\n${run.stdout}\n${run.stderr}`);
-  return run.stdout;
-}
-
 /** One SELECT against D1 through wrangler; the result rows. */
 function d1Query(target: Target, sql: string): Record<string, number>[] {
-  const out = wrangler([...TARGETS[target], "--json", "--command", sql]);
+  const out = executeD1(target, ["--json", "--command", sql]);
   const parsed = JSON.parse(out.slice(out.indexOf("["))) as { results: Record<string, number>[] }[];
   return parsed[0].results;
 }
@@ -139,7 +124,7 @@ async function main() {
   const file = join(".wrangler", "import", `${to}-${new Date().toISOString().replace(/[:.]/g, "-")}.sql`);
   writeFileSync(file, toSqlFile(rows, counter, { replace }));
   console.log(`Wrote ${file}; loading it...`);
-  wrangler([...TARGETS[to], "--file", file, "--yes"]);
+  executeD1(to, ["--file", file, "--yes"]);
 
   const after = d1Counts(to);
   const lines = [["table", "neon", "d1", "ok"]];

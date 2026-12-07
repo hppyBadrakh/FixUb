@@ -56,7 +56,7 @@ reporter and the admins see it, so the queue should not wait more than a working
 | "Make me an admin" | Another admin does it on `/admin/users`. You can't change your own access |
 | "Take my report down" | Hide it in the report's workspace. Say why in a reply if they wrote to you |
 | "Delete my account" | Confirm the request came from that person (it should come from the account's email address). `/admin/users` → Delete. Their reports stay public, linked to nobody. It can't be undone |
-| "Send me my data" | There is no export button yet. Their account details are on `/admin/users`; their reports are under "My reports" when they are signed in. A full copy needs a database query by someone with access: write down who does that |
+| "Send me my data" | There is no export button yet. Their account details are on `/admin/users`; their reports are under "My reports" when they are signed in. A full copy needs a database query (`wrangler d1 execute`) by someone with access: write down who does that |
 | "Who reported this?" (from an organization, or anyone) | Nobody is told. The software doesn't show it to admins either |
 
 ## When the site is down
@@ -64,8 +64,8 @@ reporter and the admins see it, so the queue should not wait more than a working
 1. Open `https://<site>/api/health`.
    - `"ok": true`: the site and database are up. The problem is one page or one person: ask
      them for the address and what they see.
-   - `"database": "unreachable"`: the database. Check the Neon console (is the project
-     suspended, over quota, or in an incident?).
+   - `"database": "unreachable"`: the database. Cloudflare dashboard → Storage & databases → D1
+     → `fixub` (over its limits, or an incident?), and the Cloudflare status page.
    - No answer, or a Cloudflare error page: the Worker. Cloudflare dashboard → Workers → fixub.
 2. **If it started right after a merge:** Cloudflare dashboard → Workers → fixub → Deployments →
    roll back to the previous version. Then fix forward in a new pull request.
@@ -79,9 +79,14 @@ There is no on-call rotation and no automatic alert yet: until an uptime service
 
 - Change who is always an admin (`ADMIN_EMAILS`), or any other server setting: Cloudflare
   dashboard → Workers → fixub → Settings → Variables and Secrets.
-- Restore the database to an earlier moment: Neon console → Branches.
-- Apply a database migration after a release that has one: `npm run db:migrate` with the
-  production connection string. It must be done **before** that release is merged.
+- Restore the database to an earlier moment with D1 Time Travel: `npx wrangler d1 time-travel info fixub`
+  shows the current bookmark; `npx wrangler d1 time-travel restore fixub --timestamp=<ISO time>`
+  (or `--bookmark=<id>`) restores to it. Restoring replaces the live data and its answer includes
+  the bookmark to undo it. History is kept 30 days on the Workers paid plan, 7 days on the free one.
+  Take an export first if you can: `npx wrangler d1 export fixub --remote --output backup.sql`.
+- Apply a database migration after a release that has one: `npm run db:migrate:prod`
+  (`wrangler d1 migrations apply DB --remote`) from a machine logged in to Cloudflare. It must
+  be done **before** that release is merged.
 
 ## Decisions to write down here once made
 

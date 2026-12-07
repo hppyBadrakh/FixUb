@@ -9,7 +9,7 @@ import * as schema from "@/db/schema";
 import { DEMO_USERS } from "@/lib/data/sample-users";
 import { serverEnv } from "./env";
 import { AppError } from "./errors";
-import { searchKey } from "./queries/accounts";
+import { searchKey } from "@/lib/search-key";
 
 /** The seeded personas the demo login may sign in as. Nobody else, ever. */
 export const DEMO_USER_IDS: readonly string[] = DEMO_USERS.map((u) => u.id);

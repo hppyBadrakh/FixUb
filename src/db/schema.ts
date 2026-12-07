@@ -293,7 +293,7 @@ export const reports = sqliteTable(
       onDelete: "set null",
     }),
     assignedUnitId: text("assigned_unit_id"),
-    /** Denormalized count of `report_confirmations`; changes only in the same transaction. */
+    /** Denormalized count of `report_confirmations`; changes only in the same atomically() batch. */
     confirmationCount: integer("confirmation_count").notNull().default(0),
     /** Optimistic lock: status changes send the version they read. */
     version: integer("version").notNull().default(1),
@@ -532,7 +532,7 @@ export const auditEvents = sqliteTable(
 /**
  * What a person is told about in the app (the bell): their report moved on, a report was
  * assigned to their organization, citizens say a fix didn't hold. Written in the same
- * transaction as the change it reports (src/server/notifications.ts).
+ * atomically() batch as the change it reports (src/server/notifications.ts).
  */
 export const notifications = sqliteTable(
   "notifications",

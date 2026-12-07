@@ -1,5 +1,7 @@
 // End-to-end tests: a real browser against the real app and database (`npm run e2e`).
-// They need what `npm test` needs: DATABASE_URL, DEMO_LOGIN=true and the seed.
+// They need what `npm test` needs: DEMO_LOGIN=true and the seed in the local D1 database
+// (`npm run db:migrate && npm run db:seed`). `npm run dev` serves that same local database, and
+// the teardown cleans it, so leave CLOUDFLARE_ENV unset: `dev` would point at the remote fixub-dev.
 import { defineConfig, devices } from "@playwright/test";
 
 // Sign-in only accepts requests from BETTER_AUTH_URL, which is http://localhost:3000 locally and in CI.

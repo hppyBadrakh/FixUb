@@ -6,9 +6,9 @@ it. The FixUB team reviews each report, sets its priority and assigns it to an o
 repair unit; staff move it through the lifecycle; citizens see the result and confirm whether it's
 actually fixed.
 
-**Where the project is.** Every screen reads and writes one shared Postgres database through the
-server; nothing is kept in the browser except the language and theme. It runs on Neon Postgres +
-PostGIS, Drizzle, Better Auth (Google sign-in) and Cloudflare Workers.
+**Where the project is.** Every screen reads and writes one shared database through the
+server; nothing is kept in the browser except the language and theme. It runs on Cloudflare D1
+(SQLite) and R2, Drizzle, Better Auth (Google sign-in) and Cloudflare Workers.
 
 A deployment is one of two kinds, decided by one setting on the server:
 
@@ -20,37 +20,25 @@ A deployment is one of two kinds, decided by one setting on the server:
 
 ## Setup
 
-You need **Node 22 or newer**, and **Docker Desktop** if you want a local database.
+You need **Node 22 or newer**. No Docker, no database account and no Cloudflare login: the
+database and the photo bucket are simulated on your disk (`.wrangler/state`).
 
 ```bash
 git clone https://github.com/hppyBadrakh/FixUb.git && cd FixUb
 npm install
 cp .env.example .env.local      # then edit .env.local (see "Environment variables")
-```
-
-Then choose a database:
-
-**A. Local database in Docker** (works offline, nothing to sign up for). `.env.example` already has
-the right values for it.
-
-```bash
-npm run db:up        # starts Postgres + PostGIS on port 54329, and Neon's WebSocket proxy on 54330
-npm run db:migrate   # creates the tables
+npm run db:migrate   # creates the tables in your local D1 database
 npm run db:seed      # loads the 32 sample reports, organizations, categories and users
 npm run dev          # http://localhost:3000
 ```
 
-**B. Your own Neon branch** (`dev-a`, `dev-b`, `dev-c`; A sends you the connection string).
-In `.env.local` set `DATABASE_URL` to that string and leave `DATABASE_WS_PROXY` **empty**. Then:
-
-```bash
-npm run db:migrate
-npm run db:seed
-npm run dev
-```
+The database is the D1 binding `DB` in `wrangler.jsonc`; `next.config.ts` hands that binding
+to `npm run dev`. To look at the shared remote development database (`fixub-dev`) instead, run
+`CLOUDFLARE_ENV=dev npm run dev`; it needs a Cloudflare login (`npx wrangler login`) and is for
+reading: don't test writes there. Leave `CLOUDFLARE_ENV` unset for tests and e2e.
 
 Open http://localhost:3000/login and pick a sample user (needs `DEMO_LOGIN=true`, which
-`.env.example` sets). Without a `DATABASE_URL` the app only shows a "server not configured" page.
+`.env.example` sets). If `BETTER_AUTH_SECRET` is missing, sign-in says it isn't configured.
 
 ## Scripts
 
@@ -61,13 +49,13 @@ Open http://localhost:3000/login and pick a sample user (needs `DEMO_LOGIN=true`
 | `npm run push:keys` | Prints a new VAPID key pair for push notifications |
 | `npm run e2e:pwa` | The installed-app tests, on a production build (see [The installed app](#the-installed-app)) |
 | `npm run e2e` | Browser tests in `e2e/` (Playwright); see "End-to-end tests" |
-| `npm test` | Server-side tests: permissions and rate limiting, against the database in `.env.local` (see [Tests](#tests)). `npm run test:watch` re-runs them as you edit |
+| `npm test` | Server-side tests: permissions and rate limiting, against a local D1 database per test file (see [Tests](#tests)). `npm run test:watch` re-runs them as you edit |
 | `npm run preview` | Runs the built app on the real Workers runtime (reads `.dev.vars`) |
-| `npm run db:up` · `npm run db:down` | Start / stop the local Docker database |
-| `npm run db:migrate` | Applies the migrations in `drizzle/` that your database hasn't run yet. Run it after every `git pull` that brings a new migration |
-| `npm run db:seed` | Loads the sample data into an **empty** database. `npm run db:seed -- --force` replaces existing data |
-| `npm run db:reset` | Drops everything, re-applies all migrations and re-seeds. On a Neon branch it asks for `-- --yes`. **Never on production** |
-| `npm run db:go-live` | Shows what removing the sample data would delete; with `-- --yes` it does it. Once, on production (see [Going live](#going-live)) |
+| `npm run db:migrate` | Applies the migrations in `drizzle/` that your local database hasn't run yet. Run it after every `git pull` that brings a new migration. `db:migrate:dev` and `db:migrate:prod` do the same on `fixub-dev` and on production (they need a Cloudflare login) |
+| `npm run db:seed` | Loads the sample data into an **empty** local database. `npm run db:seed -- --force` replaces existing data. `-- --env dev` for `fixub-dev`; never on production |
+| `npm run db:reset` | Drops everything, re-applies all migrations and re-seeds the local database. On `fixub-dev` it asks for `-- --env dev --yes`. **Never on production** |
+| `npm run db:go-live` | Shows what removing the sample data would delete; with `-- --yes` it does it. Once, on production: add `--remote` (see [Going live](#going-live)) |
+| `npm run db:import-neon` | One-off: copies a Neon branch into D1 through a SQL file you can read first (`scripts/db/import-neon.ts`). Kept for the move from Postgres; needs the `@neondatabase/serverless` dev dependency |
 | `npm run db:generate` | **A only.** Turns a change in `src/db/schema.ts` into a new SQL file in `drizzle/` |
 
 ## Environment variables
@@ -78,8 +66,6 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 
 | Variable | Needed | Value |
 | --- | --- | --- |
-| `DATABASE_URL` | for the real app | Postgres connection string. Neon: the **pooled** string of your branch. Local Docker: `postgres://fixub:fixub@localhost:54329/fixub` |
-| `DATABASE_WS_PROXY` | local Docker and CI only | `localhost:54330/v1`. Must be **empty** for Neon |
 | `BETTER_AUTH_SECRET` | for sign-in | 32+ random characters: `openssl rand -base64 32`. Different in production |
 | `BETTER_AUTH_URL` | for sign-in | The site's origin, no trailing slash: `http://localhost:3000` locally, the `workers.dev` URL in production |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Google sign-in | From a Google Cloud OAuth client (type "Web application"). Redirect URI: `<BETTER_AUTH_URL>/api/auth/callback/google`. Without them the login page says Google isn't set up |
@@ -93,8 +79,8 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 ## How the real app is built
 
 ```
-Screen → useStore().act.x() → server action → Zod → getActor() → rules → Postgres (one transaction)
-Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← Postgres
+Screen → useStore().act.x() → server action → Zod → getActor() → rules → D1 (one atomic batch)
+Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
 ```
 
 **Every screen reads `useStore().state` and writes through `useStore().act`**
@@ -145,8 +131,10 @@ To add something new, copy the reference example. Each file starts with a commen
 
 The building blocks (all owned by A):
 
-- **`withDb(fn)`** (`src/server/db.ts`): opens the database for one request and closes it. Call it
-  once per route handler or server action. Workers can't keep a connection between requests.
+- **`withDb(fn)`** (`src/server/db.ts`): gives you the D1 database of this request (the `DB` binding). Call it
+  once per route handler or server action. There is nothing to close. D1 has no `BEGIN`: write
+  with `atomically()` (`src/server/atomic.ts`), which runs the writes as one batch, and don't call
+  `db.transaction()` (ESLint refuses it in `src/server`, `src/db` and `scripts`).
 - **`getActor(db)`** (`src/server/actor.ts`): who is calling, or `null`. An `Actor` has the same
   shape as the screens' `User` (`id`, `name`, `role`, `organizationId`, `unitId`), so the rules in
   `src/lib/domain` (`checkTransition`, `canWorkOn`, …) take it unchanged.
@@ -178,7 +166,7 @@ are exposed by their slug (`roads`, `pothole`), organizations and units too (`or
 rows have stable ids, so links survive `db:reset`.
 
 **Sign-in and access.** Better Auth serves `/api/auth/*` and stores users and sessions in our
-Postgres; Google is the only way in. `GET /api/v1/me` returns who is signed in.
+D1 database; Google is the only way in. `GET /api/v1/me` returns who is signed in.
 
 - Everyone who signs in is a **citizen**. Before their first report they accept a short notice
   about what becomes public (`users.consented_at`; change `CONSENT_VERSION` in `src/lib/meta.ts`
@@ -198,7 +186,7 @@ Postgres; Google is the only way in. `GET /api/v1/me` returns who is signed in.
 
 Rules that go beyond the status lifecycle (`src/lib/domain/lifecycle.ts`):
 
-- **Notifications (the bell).** Written in the same transaction as the change they report
+- **Notifications (the bell).** Written in the same atomic batch as the change they report
   (`notify()` in `src/server/notifications.ts`), never naming a person:
   the reporter hears about the review, the assignment, every status change, and hiding or
   restoring; people who said "me too" are asked when it is resolved; the organization's staff
@@ -225,8 +213,8 @@ Photos are stored in Cloudflare R2 (the Worker binding `PHOTOS`), with one row p
    with the Blob the camera gives you. It calls `POST /api/v1/photos`. The server accepts only a
    real JPEG (checked by its bytes, not its name) of at most 4 MB, from a signed-in user, 40 an hour.
 2. **Attach** (server action): pass the ids as `photoIds` to `createReport`, which calls
-   `attachReportPhotos(tx, actor, reportId, input.photoIds)` inside its transaction. A completion
-   photo goes through `attachCompletionPhoto(tx, actor, { reportId, statusEventId }, photoId)` in
+   `attachReportPhotos(...)` from `src/server/photos.ts` inside its `atomically()` plan. A completion
+   photo goes through `attachCompletionPhoto(db, w, actor, reportId, photoId)` in
    `changeStatus`. Both refuse a photo someone else uploaded or one that is already used.
 3. **Show**: `<img src={photoUrl(id)} />`, which is `GET /api/v1/photos/{id}`. Everyone can see
    the photos of a visible report. A photo that isn't attached yet, or belongs to a hidden report,
@@ -236,17 +224,16 @@ Photos are stored in Cloudflare R2 (the Worker binding `PHOTOS`), with one row p
 no Cloudflare account, and never touch the real bucket. Production uses the R2 bucket
 `fixub-photos` (the `PHOTOS` binding in `wrangler.jsonc`).
 
-A Worker without that binding keeps photo bytes in Postgres instead (table `photo_blobs`); that
-is how production ran before R2 was enabled. Photos stored there move to R2 the first time each
-is read, so the table empties itself with use.
+Photos are stored in R2 only. A Worker without the `PHOTOS` binding refuses uploads and photo
+reads with the `not_configured` error; there is no database fallback.
 
 ## Tests
 
 `npm test` runs the server-side tests in `tests/` with Vitest. CI runs them on every pull request.
 
-- They use the database in your `.env.local` (your own Neon branch, or local Docker) and need
-  `DEMO_LOGIN=true` and the seed, because they sign in as the sample users through the real
-  sample-login endpoint. Without `DATABASE_URL` only the tests that need no database run.
+- Each test file gets its own throwaway in-memory D1 database with every migration applied
+  (`tests/helpers/d1.ts`), so they need no setup, no login and no Docker, and never touch
+  `.wrangler/state` or a remote database.
 - Photos go to an in-memory stand-in for the R2 bucket, so no Cloudflare account is needed.
 - They clean up after themselves (sessions, rate-limit counters, photos). Allowed calls really run, so
   the inputs in the matrix must be safe to repeat.
@@ -263,12 +250,11 @@ is read, so the table empties itself with use.
   route is the first thing compiled after the dev server starts, every page reloads forever.
   `npm run dev` prevents it by loading a page first. If you still see it (for example after
   starting `next dev` directly), stop the server and run `npm run dev` again.
-- **`DATABASE_URL is not set`** from a `db:` script: copy `.env.example` to `.env.local`.
-- **`db:migrate` or the app can't connect to the local database:** is Docker running?
-  `npm run db:up`, then `docker compose ps` should show `db` (healthy) and `ws-proxy`.
-- **Can't connect to Neon:** `DATABASE_WS_PROXY` must be empty, and use the *pooled* connection string.
+- **The app says the database isn't configured, or tables are missing:** run
+  `npm run db:migrate && npm run db:seed`, and check that `CLOUDFLARE_ENV` isn't set in your shell
+  (`dev` points at the remote `fixub-dev`, which needs `wrangler login`).
 - **Sample login says the users are missing, or reporting says "accept the notice":** your
-  database was seeded before a change to the seed. Run `npm run db:reset` (add `-- --yes` on Neon).
+  database was seeded before a change to the seed. Run `npm run db:reset`.
 
 ### End-to-end tests
 
@@ -276,7 +262,7 @@ is read, so the table empties itself with use.
 time, install the browser: `npx playwright install chromium`.
 
 - It starts `npm run dev` on port 3000 itself, or uses the one you already have running. Same
-  needs as `npm test`: your database, `DEMO_LOGIN=true`, the seed.
+  needs: the local database migrated and seeded (`npm run db:migrate && npm run db:seed`), `DEMO_LOGIN=true`, and `CLOUDFLARE_ENV` unset. The tests clean up what they filed afterwards.
 - `e2e/smoke.spec.ts` covers what runs on the database today (sign-in, categories, photo upload).
 - `e2e/mobile.spec.ts` opens the citizen screens on a 360 px phone, in Mongolian and English,
   and fails if a page scrolls sideways or throws.
@@ -298,7 +284,7 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
 - Try it locally on the real Workers runtime: copy your `.env.local` values to `.dev.vars` with
   `BETTER_AUTH_URL=http://localhost:8787`, then `npm run build && npm run preview`.
 - **Don't run `npm run deploy` from your laptop.** The build copies the values of your `.env.local`
-  into the Worker, so a local deploy would ship your development database URL and secret. Deploy by
+  into the Worker, so a local deploy would ship your development secrets. Deploy by
   merging to `main`: Cloudflare's build has no `.env.local`.
 - **FixUB is an installable app (PWA).** See [The installed app](#the-installed-app) below.
 - **Reports made without a connection are kept on the phone** (`src/lib/outbox/`). Submitting saves the
@@ -327,7 +313,7 @@ HTTPS or `localhost`. To demo on a phone, serve over HTTPS:
 npm run dev -- --experimental-https -H 0.0.0.0   # then open https://<your-ip>:3000 and accept the certificate warning
 ```
 
-With a database, also set `BETTER_AUTH_URL` to that `https://<your-ip>:3000` address for the session,
+For sign-in, also set `BETTER_AUTH_URL` to that `https://<your-ip>:3000` address for the session,
 or sign-in is refused (the origin must match).
 
 On plain `http://<your-ip>` the in-page camera is blocked; phones then get an explicit
@@ -390,7 +376,7 @@ it was hidden or restored) also arrives on the phones and computers where the pe
   the bell. The browser asks for permission once. It is per device: a phone and a laptop are separate.
   On an iPhone or iPad it only works once FixUB is on the Home Screen (iOS 16.4 or newer); until then
   the switch says so.
-- **Sending**: `notify()` writes the notification in the action's transaction, then `pushLater()`
+- **Sending**: `notify()` writes the notification in the action's atomic batch, then `pushLater()`
   sends it after the response (`after()` from Next.js). Each message is read back from the database
   first, so a change that rolled back sends nothing, and a slow push service never slows an action.
   The text is the bell's own (`src/lib/notification-text.ts`) in the language the device had when push
@@ -403,7 +389,7 @@ it was hidden or restored) also arrives on the phones and computers where the pe
 
 **Setting it up.** Once per deployment: `npm run push:keys`, then put both values in Cloudflare as
 secrets (`npx wrangler secret put VAPID_PUBLIC_KEY`, then `VAPID_PRIVATE_KEY`), and run
-`npm run db:migrate` against that database. Locally, put them in `.env.local`; push only works in a
+`npm run db:migrate:prod` (or `:dev`). Locally, put them in `.env.local`; push only works in a
 production build (`npm run build:next && npm start`), because it needs the service worker.
 
 ## A 5-minute walk-through
@@ -431,7 +417,7 @@ private window, so you can be two people at once. A change in one appears in the
    filters and sorting, `/admin/categories`, `/admin/users`, `/statistics`, `/admin/moderation`,
    the МН/EN toggle, dark mode, and a 360–390 px phone width.
 
-To put the sample data back: `npm run db:reset` (your own database only, never production).
+To put the sample data back: `npm run db:reset` (your local database only, never production).
 
 ## Categories and priority
 
@@ -487,7 +473,7 @@ src/lib/i18n.tsx             Mongolian-first МН/EN toggle
 
 The rules that screens and server share are pure functions in `src/lib/domain/` (who may make
 which status change, what a valid category tree is, which reports count as open). Server actions
-call them inside a transaction; screens call them to show only what is allowed.
+call them inside `atomically()`; screens call them to show only what is allowed.
 
 Visual tokens, components and copy follow the FixUB Design System v1.0 (Golos Text, Tengri navy,
 five status colours with icon + word, Lucide icons).
@@ -498,7 +484,7 @@ What turns a demonstration deployment into the real service. Do it in this order
 keeps a way to sign in.
 
 **Production (ubfix.site) went live on 2026-11-23:** steps 1, 2, 5, 6 and 7 are done. The sample
-data is kept on the Neon branch `backup-before-go-live-2026-11-23`. Steps 3, 4 and 8 wait for
+data is kept on the Neon branch `backup-before-go-live-2026-11-23` (from before the move to D1). Steps 3, 4 and 8 wait for
 real partner organizations, their staff, and the plan decisions.
 
 1. **Google sign-in works on the site.** `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set and
@@ -508,11 +494,11 @@ real partner organizations, their staff, and the plan decisions.
 3. **Set up the real organizations** on `/admin/organizations` and adjust `/admin/categories`.
 4. **Give staff their access.** Each person signs in with Google once; then an admin sets their
    organization, unit and role on `/admin/users`.
-5. **Remove the sample data.** Take a backup (a Neon branch is enough), then, with `DATABASE_URL`
-   pointing at production:
+5. **Remove the sample data.** Take a backup (`npx wrangler d1 export fixub --remote --output backup.sql`; D1
+   Time Travel also keeps 30 days of history), then, against production:
    ```bash
-   npm run db:go-live           # shows what would be deleted
-   npm run db:go-live -- --yes  # deletes all reports, the sample users and sample organizations
+   npm run db:go-live -- --remote           # shows what would be deleted
+   npm run db:go-live -- --remote --yes     # deletes all reports, the sample users and sample organizations
    ```
    It keeps the category tree, real accounts and real organizations, and refuses to run while
    there is no real account. It can't be undone.
@@ -523,8 +509,7 @@ real partner organizations, their staff, and the plan decisions.
    `/api/auth/demo/sign-in` no longer exists.
 7. **Photos.** Done: production stores photos in the R2 bucket `fixub-photos`. The sample
    data's photos are not removed from the bucket by `db:go-live`; empty it separately if needed.
-8. **Plans and monitoring.** See [Operations](#operations): the Workers paid plan, the Neon
-   plan, and who gets the Monitor workflow's emails.
+8. **Plans and monitoring.** See [Operations](#operations): the Workers paid plan and who gets the Monitor workflow's emails.
 
 Not software, and still needed before real use:
 
@@ -559,12 +544,15 @@ What keeps the site running, what it costs, and what to do before real traffic.
 ### Backups
 
 The repository is public, so a database dump must never be stored as a workflow artifact.
-Backups are Neon's:
+Backups are D1's:
 
-- **Point-in-time restore**: Neon keeps the history of the production branch (6 hours on the
-  Free plan, up to 7 days on Launch, more on Scale). Restore from the Neon console → Branches.
-- **Before anything risky** (`db:go-live`, a migration that drops something): create a branch
-  of production in the Neon console first. It is a full copy and takes seconds.
+- **Time Travel** (point-in-time restore) is on by default: D1 keeps the history of the
+  database for 7 days on the Workers free plan and 30 days on the paid plan. Restore with
+  `npx wrangler d1 time-travel restore fixub --timestamp=<ISO time>` (or `--bookmark=<id>`;
+  `npx wrangler d1 time-travel info fixub` shows the current one). It replaces the live data.
+- **Before anything risky** (`db:go-live`, a migration that drops something): take an export,
+  `npx wrangler d1 export fixub --remote --output backup.sql`, and keep the file private (it
+  holds real accounts and sessions). Time Travel is the safety net, not a substitute.
 - Photos stored in R2 are not covered by either: turn on object versioning for the bucket if
   they matter.
 
@@ -575,10 +563,10 @@ Backups are Neon's:
 | Cloudflare Workers requests | 100,000 a day | An open console tab re-reads its lists every 15 s (about 6 requests): roughly 35,000 requests in a working day **per person**. A visitor's tab re-reads once a minute. Three staff with the console open all day use the whole allowance. The paid plan ($5 a month) includes 10 million requests a month |
 | Worker size | 3 MB compressed | The Worker is about 2.45 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
 | Worker CPU time | 10 ms per request | Large lists (the admin's, with every report) are the first to hit it. The paid plan allows 30 s |
-| Neon compute and storage | 0.5 GB, compute sleeps when idle | The first request after a sleep is slow |
+| D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | Lists read many rows: an open console polling all day is the first to use the reads. The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
 | R2 | 10 GB, then paid | Photos live here (`fixub-photos`) |
 
-So before real use: **the Workers paid plan is needed; Neon's Launch plan is strongly advised** (7-day restore, no sleeping).
+So before real use: **the Workers paid plan is needed** (it also covers D1's higher limits and 30-day Time Travel).
 
 Measures already in the code: tabs in the background don't poll; only the consoles poll every
 15 s; the public list holds open reports plus the last 90 days and is capped at 1,000; writes
@@ -589,10 +577,11 @@ are rate limited per user.
 Today every merge to `main` goes straight to the live site, after CI (lint, build, the server
 tests and the browser tests). To get a place to try things first:
 
-1. Neon console: create a branch `staging` from production.
+1. Create a second D1 database (`npx wrangler d1 create fixub-staging`) and apply the
+   migrations to it (`wrangler d1 migrations apply`).
 2. Cloudflare dashboard: create a second Worker (`fixub-staging`) with Workers Builds connected
    to a `staging` Git branch, the same build and deploy commands, and its own variables:
-   `DATABASE_URL` (the staging branch), `BETTER_AUTH_SECRET` (a new one), `BETTER_AUTH_URL`
+   its own D1 binding `DB` (the staging database), `BETTER_AUTH_SECRET` (a new one), `BETTER_AUTH_URL`
    (its `workers.dev` address), `DEMO_LOGIN=true`. In `wrangler.jsonc` the Worker name and the
    `WORKER_SELF_REFERENCE` service must then come from the environment being deployed.
 3. Merge to `staging` first, look, then merge to `main`.
