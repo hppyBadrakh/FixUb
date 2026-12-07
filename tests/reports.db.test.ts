@@ -5,9 +5,10 @@ import { GET as notificationsRoute } from "@/app/api/v1/notifications/route";
 import { GET as servePhoto } from "@/app/api/v1/photos/[id]/route";
 import { GET as listReports } from "@/app/api/v1/reports/route";
 import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { GET as oneReport } from "@/app/api/v1/reports/[id]/route";
 import { reports as reportsTable, users } from "@/db/schema";
+import { whereInBox } from "@/server/queries/reports";
 import { CONSENT_VERSION } from "@/lib/meta";
 import type { AppNotification, NotificationsResponse } from "@/lib/api/types";
 import type { Report, StatusTimelineEvent } from "@/lib/types";
@@ -411,5 +412,33 @@ describe("REVIEW_BEFORE_PUBLIC: a report is public only after an admin reviewed 
     delete process.env.REVIEW_BEFORE_PUBLIC;
     const id = ok((await create("citizen")).result).report.id;
     expect(await find("signedOut", listReports, id)).toMatchObject({ priority: null });
+  });
+});
+
+describe("reading reports from D1", () => {
+  afterAll(cleanUpReports);
+
+  it("loadReports reads 150 reports with their timelines", async () => {
+    // More than the 100 parameters D1 allows in one statement.
+    const ids: string[] = [];
+    for (let i = 0; i < 150; i++) ids.push(await makeReport({ status: "investigating" }));
+    const list = await read("signedOut", listReports);
+    expect(list.length).toBeGreaterThan(150); // plus the seeded reports
+    const mine = new Set(ids);
+    const made = list.filter((r) => mine.has(r.id));
+    expect(made).toHaveLength(150);
+    expect(list.every((r) => r.timeline.length >= 1)).toBe(true);
+    expect(made.every((r) => r.timeline.filter((e) => e.type === "status").length === 2)).toBe(true);
+  }, 120_000);
+
+  it("the map box filter", async () => {
+    const id = await makeReport();
+    await withDb((db) => db.update(reportsTable).set({ lng: 106.9, lat: 47.9 }).where(eq(reportsTable.id, id)));
+    const inBox = async (box: [number, number, number, number]) =>
+      (await withDb((db) => db.select({ id: reportsTable.id }).from(reportsTable).where(and(eq(reportsTable.id, id), whereInBox(box))))).length;
+    expect(await inBox([106.8, 47.8, 107, 48])).toBe(1);
+    expect(await inBox([107, 47.8, 107.2, 48])).toBe(0);
+    expect((await read("signedOut", listReports, "?bbox=106.8,47.8,107,48")).some((r) => r.id === id)).toBe(true);
+    expect((await read("signedOut", listReports, "?bbox=107,47.8,107.2,48")).some((r) => r.id === id)).toBe(false);
   });
 });

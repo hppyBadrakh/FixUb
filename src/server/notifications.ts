@@ -1,6 +1,6 @@
 import "server-only";
 import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
 import { notifications, organizationMembers, reportConfirmations, reports, users } from "@/db/schema";
 import type { AppNotification, NotificationsResponse, NotificationType } from "@/lib/api/types";
 import { serverEnv } from "./env";
@@ -19,7 +19,7 @@ import { pushLater } from "./push";
  * so is `except`: nobody is notified about what they just did themselves.
  */
 export async function notify(
-  tx: Db | Tx,
+  tx: Db,
   recipients: readonly (string | null | undefined)[],
   type: NotificationType,
   reportId: string,
@@ -37,7 +37,7 @@ export async function notify(
 }
 
 /** The people who work for an organization (optionally only its managers). */
-export async function staffOf(tx: Db | Tx, organizationId: string | null, only?: "managers"): Promise<string[]> {
+export async function staffOf(tx: Db, organizationId: string | null, only?: "managers"): Promise<string[]> {
   if (!organizationId) return [];
   const rows = await tx
     .select({ userId: organizationMembers.userId })
@@ -49,7 +49,7 @@ export async function staffOf(tx: Db | Tx, organizationId: string | null, only?:
 }
 
 /** Every admin: by role, and the ADMIN_EMAILS accounts. */
-export async function adminIds(tx: Db | Tx): Promise<string[]> {
+export async function adminIds(tx: Db): Promise<string[]> {
   const emails = serverEnv().adminEmails;
   const rows = await tx
     .select({ id: users.id, email: users.email, emailVerified: users.emailVerified, platformRole: users.platformRole })
@@ -59,13 +59,13 @@ export async function adminIds(tx: Db | Tx): Promise<string[]> {
 }
 
 /** The people who said "me too" on a report. */
-export async function followersOf(tx: Db | Tx, reportId: string): Promise<string[]> {
+export async function followersOf(tx: Db, reportId: string): Promise<string[]> {
   const rows = await tx.select({ userId: reportConfirmations.userId }).from(reportConfirmations).where(eq(reportConfirmations.reportId, reportId));
   return rows.map((r) => r.userId);
 }
 
 /** The newest notifications of one person, and how many they haven't read. */
-export async function listNotifications(db: Db | Tx, userId: string, limit = 30): Promise<NotificationsResponse> {
+export async function listNotifications(db: Db, userId: string, limit = 30): Promise<NotificationsResponse> {
   const mine = eq(notifications.userId, userId);
   const [rows, [{ unread }]] = await Promise.all([
     db
@@ -104,6 +104,6 @@ export async function listNotifications(db: Db | Tx, userId: string, limit = 30)
 }
 
 /** Marks everything this person has as read. */
-export async function markAllRead(db: Db | Tx, userId: string): Promise<void> {
+export async function markAllRead(db: Db, userId: string): Promise<void> {
   await db.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
 }

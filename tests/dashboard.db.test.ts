@@ -1,10 +1,16 @@
 // The overview's numbers counted in SQL (src/server/queries/dashboard.ts) must be the numbers the
 // screens compute in the browser (src/lib/domain/metrics.ts) from the same reports.
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GET as adminDashboard } from "@/app/api/v1/admin/dashboard/route";
 import { GET as adminReports } from "@/app/api/v1/admin/reports/route";
 import { GET as staffDashboard } from "@/app/api/v1/staff/dashboard/route";
 import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
+import { inList } from "@/db/sql";
+import { reports as reportsTable } from "@/db/schema";
+import { dayKey } from "@/lib/format";
+import { withDb } from "@/server/db";
+import { loadDashboard, median } from "@/server/queries/dashboard";
 import type { DashboardResponse } from "@/lib/api/types";
 import { ageBuckets, dailySeries, isOpen, summarize } from "@/lib/domain/metrics";
 import type { Report } from "@/lib/types";
@@ -97,5 +103,35 @@ describe("dashboard numbers from SQL", () => {
     expect(fromSql.summary.unassigned).toBe(0);
     expect(fromSql.workload.every((w) => w.organizationId === "org-road")).toBe(true);
     expect(fromSql.flagged).toBeUndefined();
+  });
+});
+
+describe("dashboard day boundaries and median", () => {
+  afterAll(cleanUpReports);
+
+  it("dashboard series splits days at Ulaanbaatar midnight", async () => {
+    const before = Date.parse("2026-11-21T15:59:59.999Z"); // 23:59:59.999 local, 21 Nov
+    const after = Date.parse("2026-11-21T16:00:00.000Z"); // 00:00:00.000 local, 22 Nov
+    const ids = [await makeReport(), await makeReport()];
+    await withDb(async (db) => {
+      await db.update(reportsTable).set({ createdAt: new Date(before) }).where(eq(reportsTable.id, ids[0]));
+      await db.update(reportsTable).set({ createdAt: new Date(after) }).where(eq(reportsTable.id, ids[1]));
+    });
+
+    const now = Date.parse("2026-11-22T10:00:00.000Z");
+    const { series } = await withDb((db) => loadDashboard(db, { now, days: 7, scope: inList(reportsTable.id, ids) }));
+    const indexOf = (ts: number) => series.labels.findIndex((l) => dayKey(l) === dayKey(ts));
+    expect(dayKey(before)).not.toBe(dayKey(after));
+    expect(indexOf(after)).toBe(indexOf(before) + 1);
+    expect(series.incoming[indexOf(before)]).toBe(1);
+    expect(series.incoming[indexOf(after)]).toBe(1);
+    expect(series.incoming.reduce((a, b) => a + b, 0)).toBe(2);
+  });
+
+  it("median matches percentile_cont", () => {
+    expect(median([])).toBeNull();
+    expect(median([3])).toBe(3);
+    expect(median([1, 2, 3, 10])).toBe(2.5);
+    expect(median([10, 1, 3])).toBe(3);
   });
 });

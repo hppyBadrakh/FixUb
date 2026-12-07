@@ -1,6 +1,7 @@
 // Report fixtures. Tests never change the seeded reports: they work on reports made here, which
 // cleanUpReports() deletes again (with everything that hangs off them).
-import { and, eq, inArray, like } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
+import { inList } from "@/db/sql";
 import { auditEvents, categories, organizations, rateLimitBuckets, reports, reportStatusEvents, subcategories } from "@/db/schema";
 import type { ReportStatus } from "@/lib/types";
 import { withDb } from "@/server/db";
@@ -43,7 +44,8 @@ export async function makeReport({ reporter = "otherCitizen", status = "reported
         categoryId: sub.categoryId,
         subcategoryId: sub.id,
         description: "Тестийн мэдээлэл: замд том нүх гарсан байна.",
-        location: { x: PLACE.lng, y: PLACE.lat },
+        lng: PLACE.lng,
+        lat: PLACE.lat,
         addressHint: "Тест",
         district: "sukhbaatar",
         status,
@@ -81,10 +83,10 @@ export async function cleanUpReports(): Promise<void> {
   await withDb(async (db) => {
     const ids = [...made];
     if (ids.length) {
-      await db.delete(auditEvents).where(and(eq(auditEvents.targetType, "report"), inArray(auditEvents.targetId, ids)));
+      await db.delete(auditEvents).where(and(eq(auditEvents.targetType, "report"), inList(auditEvents.targetId, ids)));
       // Duplicates point at other reports: unlink first so the order of deletion doesn't matter.
-      await db.update(reports).set({ status: "reported", closureReason: null, duplicateOfId: null, resolvedAt: null }).where(inArray(reports.id, ids));
-      await db.delete(reports).where(inArray(reports.id, ids));
+      await db.update(reports).set({ status: "reported", closureReason: null, duplicateOfId: null, resolvedAt: null }).where(inList(reports.id, ids));
+      await db.delete(reports).where(inList(reports.id, ids));
     }
     await db.delete(rateLimitBuckets).where(like(rateLimitBuckets.key, "%:user:u-%"));
   });
