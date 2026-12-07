@@ -1,5 +1,5 @@
-// Server-side tests (`npm test`): permissions and rate limiting, run against a real database.
-// See "Tests" in README.md.
+// Server-side tests (`npm test`): permissions and rate limiting, run against a real D1 (a local
+// one per test file, see tests/setup.ts). See "Tests" in README.md.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
@@ -17,9 +17,11 @@ export default defineConfig({
     environment: "node",
     include: ["tests/**/*.test.ts"],
     setupFiles: ["tests/setup.ts"],
-    // The files share one database, and each call opens its own connection to it.
+    // Each file starts a workerd process for its own database: one file at a time keeps that to
+    // one process at once.
     fileParallelism: false,
-    // Generous: against a remote database (Neon from a laptop) every call is a round trip of 100 ms or more.
+    // Generous: starting workerd and applying every migration before a file's first test can be slow
+    // on a busy CI runner.
     testTimeout: 120_000,
     hookTimeout: 120_000,
   },
