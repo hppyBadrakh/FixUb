@@ -1,6 +1,6 @@
 import "server-only";
 import { after } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import { inList } from "@/db/sql";
 import type { Db } from "@/db/client";
 import { notifications, organizationMembers, organizations, pushSubscriptions, reports, users } from "@/db/schema";
@@ -14,10 +14,10 @@ import { sendWebPush, type Vapid } from "./web-push";
 // Push messages: every notification of the bell (src/server/notifications.ts) also goes to the
 // phones and browsers where its person turned push on.
 //
-// `notify` writes notifications inside an action's transaction and hands their ids to
-// `pushLater`. The messages go out after the response (Next.js `after`), each read back from
-// the database first: a transaction that rolled back left no rows, so nothing is sent for a
-// change that didn't happen, and a slow push service never slows the action down.
+// `notify` queues notifications in an action's `atomically()` batch and, once the batch is
+// saved, hands their ids to `pushLater`. The messages go out after the response (Next.js
+// `after`), each read back from the database first: nothing is sent for a change that wasn't
+// saved, and a slow push service never slows the action down.
 
 /** At most this many devices per person; the oldest is dropped when another is added. */
 export const MAX_DEVICES = 10;
@@ -124,20 +124,24 @@ export async function deliverPush(db: Db, notificationIds: number[], vapid: Vapi
   return sent;
 }
 
-/** Turns push on for this device and this person (a device someone else had moves to them). */
+/**
+ * Turns push on for this device and this person (a device someone else had moves to them), and
+ * forgets this person's oldest devices beyond MAX_DEVICES. One batch: both or neither.
+ */
 export async function saveSubscription(db: Db, userId: string, s: { endpoint: string; p256dh: string; auth: string; lang: Lang }): Promise<void> {
-  const now = new Date();
-  await db
-    .insert(pushSubscriptions)
-    .values({ userId, ...s })
-    .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId, p256dh: s.p256dh, auth: s.auth, lang: s.lang, updatedAt: now } });
-  const mine = await db
+  const newest = db
     .select({ id: pushSubscriptions.id })
     .from(pushSubscriptions)
     .where(eq(pushSubscriptions.userId, userId))
-    .orderBy(pushSubscriptions.updatedAt);
-  const extra = mine.slice(0, Math.max(0, mine.length - MAX_DEVICES)).map((r) => r.id);
-  if (extra.length) await db.delete(pushSubscriptions).where(inList(pushSubscriptions.id, extra));
+    .orderBy(desc(pushSubscriptions.updatedAt), desc(pushSubscriptions.id))
+    .limit(MAX_DEVICES);
+  await db.batch([
+    db
+      .insert(pushSubscriptions)
+      .values({ userId, ...s })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { userId, p256dh: s.p256dh, auth: s.auth, lang: s.lang, updatedAt: new Date() } }),
+    db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.userId, userId), notInArray(pushSubscriptions.id, newest))),
+  ]);
 }
 
 /** Turns push off for this device, if it belongs to this person. */

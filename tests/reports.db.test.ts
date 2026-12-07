@@ -7,20 +7,23 @@ import { GET as listReports } from "@/app/api/v1/reports/route";
 import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
 import { and, eq } from "drizzle-orm";
 import { GET as oneReport } from "@/app/api/v1/reports/[id]/route";
-import { reports as reportsTable, users } from "@/db/schema";
+import { auditEvents, counters, notifications, reportImages, reports as reportsTable, users } from "@/db/schema";
 import { whereInBox } from "@/server/queries/reports";
 import { CONSENT_VERSION } from "@/lib/meta";
 import type { AppNotification, NotificationsResponse } from "@/lib/api/types";
 import type { Report, StatusTimelineEvent } from "@/lib/types";
 import { acceptTerms, markNotificationsRead } from "@/server/actions/account";
+import { atomically, type Writes } from "@/server/atomic";
 import { withDb } from "@/server/db";
 import type { ActionResult } from "@/server/action";
 import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { assignReport, changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { createReport, flagReport, setVerdict, toggleMeToo } from "@/server/actions/reports-citizen";
+import { notify, staffOf } from "@/server/notifications";
 import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpPhotos, uploadedBy } from "./helpers/photos";
-import { cleanUpReports, makeReport, newReportInput, PLACE, rememberReport } from "./helpers/reports";
+import { addAnswer, addFollowers, cleanUpReports, makeReport, newReportInput, PLACE, rememberReport } from "./helpers/reports";
+import { cleanUpUsers, makeStaff } from "./helpers/users";
 
 type Handler = (request: Request) => Promise<Response>;
 
@@ -44,6 +47,12 @@ async function bell(persona: Persona, reportId?: string): Promise<{ unread: numb
 function ok<T extends object>(result: ActionResult<T>): T {
   expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
   return result as T & { ok: true };
+}
+
+/** One row of the reports table, read directly. */
+async function row(id: string) {
+  const [report] = await withDb((db) => db.select().from(reportsTable).where(eq(reportsTable.id, id)));
+  return report;
 }
 
 async function create(persona: Exclude<Persona, "signedOut">, change: object = {}) {
@@ -101,6 +110,28 @@ describe("creating a report", () => {
     expect((await create("citizen", { lng: 2.35, lat: 48.85 })).result).toMatchObject({ ok: false, error: "invalid_input", fieldErrors: { lng: ["out_of_area"] } });
     expect((await create("citizen", { description: "богино" })).result).toMatchObject({ ok: false, error: "invalid_input" });
     expect((await create("citizen", { photoIds: [] })).result).toMatchObject({ ok: false, fieldErrors: { photoIds: ["photo_required"] } });
+  });
+
+  it("createReport after import continues the counter", async () => {
+    // The import sets the counter to where Neon's sequence was (dev-a: 4187).
+    await withDb((db) => db.update(counters).set({ value: 4187 }).where(eq(counters.name, "report_ref")));
+    expect(ok((await create("citizen")).result).report.ref).toMatch(/^FX-\d{2}-04188$/);
+  });
+
+  it("a photo someone else uploaded is refused and nothing is saved", async () => {
+    const theirs = await uploadedBy("otherCitizen");
+    const { input, result } = await create("citizen", { photoIds: [theirs] });
+    expect(result).toMatchObject({ ok: false, error: "invalid_input" });
+    // The counter may have moved on (like a Postgres sequence), but there is no report and the photo is still loose.
+    const saved = await withDb((db) =>
+      db
+        .select({ id: reportsTable.id })
+        .from(reportsTable)
+        .where(and(eq(reportsTable.reporterId, PERSONAS.citizen), eq(reportsTable.clientRequestId, input.clientRequestId))),
+    );
+    expect(saved).toEqual([]);
+    const [photo] = await withDb((db) => db.select({ reportId: reportImages.reportId }).from(reportImages).where(eq(reportImages.id, theirs)));
+    expect(photo.reportId).toBeNull();
   });
 
   it("is found by the map viewport it lies in, and not by another one", async () => {
@@ -297,11 +328,61 @@ describe("me too", () => {
     expect(ok(await as("citizen", () => toggleMeToo({ reportId: id })))).toMatchObject({ confirmed: false });
     expect((await find("citizen", listReports, id))!.confirmations).toEqual([""]);
   });
+
+  it("parallel me too from two people counts 2", async () => {
+    const id = await makeReport({ reporter: "roadStaff" });
+    const results = await Promise.all((["citizen", "otherCitizen"] as const).map((p) => as(p, () => toggleMeToo({ reportId: id }))));
+    for (const result of results) expect(ok(result)).toMatchObject({ confirmed: true });
+    expect((await row(id)).confirmationCount).toBe(2);
+  });
+});
+
+describe("answers on a resolved report", () => {
+  afterAll(cleanUpReports);
+  afterAll(signOutEveryone);
+
+  it("two parallel not_fixed votes dispute the report once", async () => {
+    // One "fixed" so far: either "still broken" alone only ties it, the two together overtake it.
+    const id = await makeReport({ status: "resolved", reporter: "otherCitizen" });
+    await addFollowers(id, "citizen", "lightStaff");
+    await addAnswer(id, "otherCitizen", "fixed");
+
+    const results = await Promise.all((["citizen", "lightStaff"] as const).map((p) => as(p, () => setVerdict({ reportId: id, verdict: "not_fixed" }))));
+    results.forEach((result) => ok(result));
+
+    const report = await row(id);
+    expect(report.status).toBe("resolved");
+    expect(report.disputedAt).toBeInstanceOf(Date);
+    const disputes = await withDb((db) =>
+      db
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, "report.disputed"))),
+    );
+    expect(disputes).toEqual([{ metadata: { fixed: 1, notFixed: 2 } }]);
+  });
 });
 
 describe("flags and moderation", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
+
+  it("three flags at the same moment hide the report once", async () => {
+    const id = await makeReport({ reporter: "otherCitizen" });
+    const results = await Promise.all(
+      (["citizen", "roadStaff", "lightStaff"] as const).map((p) => as(p, () => flagReport({ reportId: id, reason: "spam", details: "" }))),
+    );
+    expect(results.map((result) => ok(result).autoHidden).sort()).toEqual([false, false, true]);
+    expect((await row(id)).visibility).toBe("hidden");
+    const hides = await withDb((db) =>
+      db
+        .select({ actorId: auditEvents.actorId, metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, "report.hide"))),
+    );
+    expect(hides).toEqual([{ actorId: null, metadata: { automatic: true, openFlags: 3 } }]);
+    expect((await bell("otherCitizen", id)).about.map((n) => n.type)).toEqual(["report.hidden"]);
+  });
 
   it("the third flag hides the report; an admin restores it and can undo that", async () => {
     const id = await makeReport();
@@ -440,5 +521,38 @@ describe("reading reports from D1", () => {
     expect(await inBox([107, 47.8, 107.2, 48])).toBe(0);
     expect((await read("signedOut", listReports, "?bbox=106.8,47.8,107,48")).some((r) => r.id === id)).toBe(true);
     expect((await read("signedOut", listReports, "?bbox=107,47.8,107.2,48")).some((r) => r.id === id)).toBe(false);
+  });
+});
+
+describe("notifications", () => {
+  afterAll(cleanUpReports);
+  afterAll(cleanUpUsers);
+
+  it("notify reaches 120 recipients in one statement", async () => {
+    const reportId = await makeReport({ org: "org-road" });
+    const added = await makeStaff("org-road", 120);
+    await withDb(async (db) => {
+      const staff = await staffOf(db, (await row(reportId)).assignedOrganizationId);
+      expect(staff).toEqual(expect.arrayContaining(added));
+
+      let returned: unknown;
+      await atomically(db, async (w) => {
+        const statements: number[] = [];
+        const counting: Writes = { ...w, add: (...items) => (statements.push(items.length), w.add(...items)) };
+        notify(db, counting, staff, "report.assigned", reportId, { organizationId: "org-road" });
+        expect(statements).toEqual([1]);
+        // What notify's own afterCommit hands to pushLater: the new rows' ids.
+        w.afterCommit((results) => (returned = results[0]));
+      });
+
+      const told = await db
+        .select({ id: notifications.id, userId: notifications.userId, data: notifications.data })
+        .from(notifications)
+        .where(eq(notifications.reportId, reportId));
+      expect(told.map((n) => n.userId).sort()).toEqual([...staff].sort());
+      expect(told.every((n) => n.data.organizationId === "org-road")).toBe(true);
+      expect(returned).toEqual(expect.arrayContaining(told.map((n) => ({ id: n.id }))));
+      expect(returned).toHaveLength(told.length);
+    });
   });
 });

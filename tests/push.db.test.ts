@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { eq, like } from "drizzle-orm";
 import { notifications, pushSubscriptions, reports } from "@/db/schema";
 import { withDb } from "@/server/db";
-import { deliverPush, removeSubscription, saveSubscription } from "@/server/push";
+import { deliverPush, MAX_DEVICES, removeSubscription, saveSubscription } from "@/server/push";
 import { generateVapidKeys, type Vapid } from "@/server/web-push";
 import { PERSONAS } from "./helpers/personas";
 import { browserSide, decrypt } from "./helpers/push";
@@ -115,6 +115,15 @@ describe("push messages", () => {
     expect((await devicesOf(PERSONAS.otherCitizen)).map((d) => d.endpoint)).toContain(phone.target.endpoint);
     await withDb((db) => removeSubscription(db, PERSONAS.otherCitizen, phone.target.endpoint));
     expect((await devicesOf(PERSONAS.otherCitizen)).map((d) => d.endpoint)).not.toContain(phone.target.endpoint);
+  });
+
+  it("keeps a person's newest devices, at most MAX_DEVICES", async () => {
+    const endpoints = Array.from({ length: MAX_DEVICES + 2 }, (_, i) => endpointOf(`device-${i}`));
+    for (const endpoint of endpoints) {
+      const device = await browserSide(endpoint);
+      await withDb((db) => saveSubscription(db, PERSONAS.roadManager, { ...device.target, lang: "mn" }));
+    }
+    expect((await devicesOf(PERSONAS.roadManager)).map((d) => d.endpoint).sort()).toEqual(endpoints.slice(2).sort());
   });
 
   it("sends nothing without VAPID keys", async () => {

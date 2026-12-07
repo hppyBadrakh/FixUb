@@ -34,10 +34,12 @@ afterAll(() => dispose?.());
 
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders() }));
 
-// The bucket is an in-memory stand-in, so photo tests need no Cloudflare account.
-vi.mock("@opennextjs/cloudflare", async () => {
-  const { fakeBucket, r2 } = await import("./helpers/photos");
-  return {
-    getCloudflareContext: async () => ({ env: { DB: database.d1, ...(r2.bound ? { PHOTOS: fakeBucket } : {}) } }),
-  };
-});
+// The bucket is an in-memory stand-in, so photo tests need no Cloudflare account. It is looked
+// up per call: importing it while this mock is being made would load src/server/photos.ts
+// halfway through, and that module would get the real (throwing) getCloudflareContext.
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: async () => {
+    const { fakeBucket, r2 } = await import("./helpers/photos");
+    return { env: { DB: database.d1, ...(r2.bound ? { PHOTOS: fakeBucket } : {}) } };
+  },
+}));

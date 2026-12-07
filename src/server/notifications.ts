@@ -1,45 +1,63 @@
 import "server-only";
-import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { notifications, organizationMembers, reportConfirmations, reports, users } from "@/db/schema";
 import type { AppNotification, NotificationsResponse, NotificationType } from "@/lib/api/types";
+import type { Writes } from "./atomic";
 import { serverEnv } from "./env";
 import { pushLater } from "./push";
 
 // In-app notifications (the bell), also sent as push messages where the person turned them on
-// (src/server/push.ts). An action calls `notify` inside its transaction, so a
-// notification exists exactly when the change it reports was saved.
+// (src/server/push.ts). An action calls `notify` in its `atomically()` plan, so the
+// notifications are saved in the same batch as the change they report, or not at all.
 //
-//   await notify(tx, [report.reporterId], "report.status", report.id, { to: "resolved" }, actor.id);
+//   notify(db, w, [report.reporterId], "report.status", report.id, { to: "resolved" }, actor.id);
 //
 // A notification never names a person: it says what happened to which report.
 
 /**
- * Tells these people. Duplicates and `null` (a reporter whose account is gone) are dropped, and
- * so is `except`: nobody is notified about what they just did themselves.
+ * Tells these people: queues one statement on `w` for any number of them (D1 binds at most 100
+ * parameters per statement, so the ids go in as one JSON array). Duplicates and `null` (a
+ * reporter whose account is gone) are dropped, and so is `except`: nobody is notified about what
+ * they just did themselves.
  */
-export async function notify(
-  tx: Db,
+export function notify(
+  db: Db,
+  w: Writes,
   recipients: readonly (string | null | undefined)[],
   type: NotificationType,
   reportId: string,
   data: Record<string, unknown> = {},
   except?: string,
-): Promise<void> {
+): void {
   const userIds = [...new Set(recipients.filter((id): id is string => !!id && id !== except))];
   if (userIds.length === 0) return;
-  const rows = await tx
-    .insert(notifications)
-    .values(userIds.map((userId) => ({ userId, type, reportId, data })))
-    .returning({ id: notifications.id });
-  // To their phones too, once the transaction is saved (src/server/push.ts).
-  pushLater(rows.map((r) => r.id));
+  const at = w.add(
+    db
+      .insert(notifications)
+      .select(
+        db
+          .select({
+            id: sql`NULL`.as("id"),
+            userId: sql`value`.as("user_id"),
+            type: sql`${type}`.as("type"),
+            reportId: sql`${reportId}`.as("report_id"),
+            data: sql`${JSON.stringify(data)}`.as("data"),
+            readAt: sql`NULL`.as("read_at"),
+            createdAt: sql`${Date.now()}`.as("created_at"),
+          })
+          .from(sql`json_each(${JSON.stringify(userIds)})`),
+      )
+      .returning({ id: notifications.id }),
+  );
+  // To their phones too, once the batch is saved (src/server/push.ts).
+  w.afterCommit((results) => pushLater((results[at] as { id: number }[]).map((r) => r.id)));
 }
 
 /** The people who work for an organization (optionally only its managers). */
-export async function staffOf(tx: Db, organizationId: string | null, only?: "managers"): Promise<string[]> {
+export async function staffOf(db: Db, organizationId: string | null, only?: "managers"): Promise<string[]> {
   if (!organizationId) return [];
-  const rows = await tx
+  const rows = await db
     .select({ userId: organizationMembers.userId })
     .from(organizationMembers)
     .where(
@@ -49,9 +67,9 @@ export async function staffOf(tx: Db, organizationId: string | null, only?: "man
 }
 
 /** Every admin: by role, and the ADMIN_EMAILS accounts. */
-export async function adminIds(tx: Db): Promise<string[]> {
+export async function adminIds(db: Db): Promise<string[]> {
   const emails = serverEnv().adminEmails;
-  const rows = await tx
+  const rows = await db
     .select({ id: users.id, email: users.email, emailVerified: users.emailVerified, platformRole: users.platformRole })
     .from(users)
     .where(or(eq(users.platformRole, "admin"), emails.length ? inArray(users.email, emails) : undefined));
@@ -59,8 +77,8 @@ export async function adminIds(tx: Db): Promise<string[]> {
 }
 
 /** The people who said "me too" on a report. */
-export async function followersOf(tx: Db, reportId: string): Promise<string[]> {
-  const rows = await tx.select({ userId: reportConfirmations.userId }).from(reportConfirmations).where(eq(reportConfirmations.reportId, reportId));
+export async function followersOf(db: Db, reportId: string): Promise<string[]> {
+  const rows = await db.select({ userId: reportConfirmations.userId }).from(reportConfirmations).where(eq(reportConfirmations.reportId, reportId));
   return rows.map((r) => r.userId);
 }
 

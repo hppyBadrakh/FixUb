@@ -1,8 +1,18 @@
 // Report fixtures. Tests never change the seeded reports: they work on reports made here, which
 // cleanUpReports() deletes again (with everything that hangs off them).
-import { and, eq, like } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 import { inList } from "@/db/sql";
-import { auditEvents, categories, organizations, rateLimitBuckets, reports, reportStatusEvents, subcategories } from "@/db/schema";
+import {
+  auditEvents,
+  categories,
+  organizations,
+  rateLimitBuckets,
+  reportConfirmations,
+  reports,
+  reportStatusEvents,
+  resolutionFeedback,
+  subcategories,
+} from "@/db/schema";
 import type { ReportStatus } from "@/lib/types";
 import { withDb } from "@/server/db";
 import { PERSONAS, type Persona } from "./personas";
@@ -62,6 +72,35 @@ export async function makeReport({ reporter = "otherCitizen", status = "reported
   });
   made.add(id);
   return id;
+}
+
+type Someone = Exclude<Persona, "signedOut">;
+
+/** "Me too" from these personas, written directly (no action involved), count included. */
+export async function addFollowers(reportId: string, ...personas: Someone[]): Promise<void> {
+  await withDb((db) =>
+    db.batch([
+      db.insert(reportConfirmations).values(personas.map((p) => ({ reportId, userId: PERSONAS[p] }))),
+      db
+        .update(reports)
+        .set({ confirmationCount: sql`(select count(*) from ${reportConfirmations} where ${reportConfirmations.reportId} = ${reports.id})` })
+        .where(eq(reports.id, reportId)),
+    ]),
+  );
+}
+
+/** A persona's answer to the latest resolution of a resolved report, written directly. */
+export async function addAnswer(reportId: string, persona: Someone, verdict: "fixed" | "not_fixed"): Promise<void> {
+  await withDb(async (db) => {
+    const [resolution] = await db
+      .select({ id: reportStatusEvents.id })
+      .from(reportStatusEvents)
+      .where(and(eq(reportStatusEvents.reportId, reportId), eq(reportStatusEvents.toStatus, "resolved")))
+      .orderBy(desc(reportStatusEvents.id))
+      .limit(1);
+    if (!resolution) throw new Error(`Report ${reportId} was never resolved: make it with makeReport({ status: "resolved" }).`);
+    await db.insert(resolutionFeedback).values({ resolutionEventId: resolution.id, userId: PERSONAS[persona], verdict });
+  });
 }
 
 /** A valid input for createReport, with a photo this persona uploaded. */
