@@ -7,12 +7,14 @@ import { GET as listReports } from "@/app/api/v1/reports/route";
 import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
 import { and, eq } from "drizzle-orm";
 import { GET as oneReport } from "@/app/api/v1/reports/[id]/route";
-import { auditEvents, counters, notifications, reportImages, reports as reportsTable, users } from "@/db/schema";
+import { auditEvents, counters, notifications, organizations, reportImages, reports as reportsTable, reportStatusEvents, users } from "@/db/schema";
 import { whereInBox } from "@/server/queries/reports";
 import { CONSENT_VERSION } from "@/lib/meta";
 import type { AppNotification, NotificationsResponse } from "@/lib/api/types";
 import type { Report, StatusTimelineEvent } from "@/lib/types";
 import { acceptTerms, markNotificationsRead } from "@/server/actions/account";
+import { saveCategories } from "@/server/actions/categories";
+import { saveOrganization } from "@/server/actions/organizations";
 import { atomically, type Writes } from "@/server/atomic";
 import { withDb } from "@/server/db";
 import type { ActionResult } from "@/server/action";
@@ -20,6 +22,9 @@ import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { assignReport, changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { createReport, flagReport, setVerdict, toggleMeToo } from "@/server/actions/reports-citizen";
 import { notify, staffOf } from "@/server/notifications";
+import { listCategories } from "@/server/queries/categories";
+import { listOrganizations } from "@/server/queries/organizations";
+import { beforeNextBatch } from "./helpers/batches";
 import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpPhotos, uploadedBy } from "./helpers/photos";
 import { addAnswer, addFollowers, cleanUpReports, makeReport, newReportInput, PLACE, rememberReport } from "./helpers/reports";
@@ -313,6 +318,67 @@ describe("the full loop: report → priority → assign → resolve → confirm"
   });
 });
 
+describe("status changes at the same moment", () => {
+  afterAll(cleanUpReports);
+  afterAll(signOutEveryone);
+
+  const statusEvents = (reportId: string) =>
+    withDb((db) => db.select({ to: reportStatusEvents.toStatus }).from(reportStatusEvents).where(eq(reportStatusEvents.reportId, reportId)));
+
+  it("parallel changeStatus with one version: one ok, one conflict", async () => {
+    const id = await makeReport({ org: "org-road" });
+    // Both read version 1: the other one's change lands between this call's reads and its save.
+    let other: ActionResult | undefined;
+    const batches = beforeNextBatch(async () => {
+      other = await as("roadStaff", () => changeStatus({ reportId: id, to: "investigating", version: 1 }));
+    });
+    let mine: ActionResult;
+    try {
+      mine = await as("roadStaff", () => changeStatus({ reportId: id, to: "investigating", version: 1 }));
+      // The other call's batch and this call's first one. Its second run stopped at the version.
+      expect(batches).toHaveBeenCalledTimes(2);
+    } finally {
+      batches.mockRestore();
+    }
+    expect([other, mine].map((r) => (r?.ok ? "ok" : r?.error))).toEqual(["ok", "conflict"]);
+    expect(await statusEvents(id)).toEqual([{ to: "reported" }, { to: "investigating" }]);
+    expect(await row(id)).toMatchObject({ status: "investigating", version: 2 });
+  });
+
+  it("a me too during a status change doesn't conflict", async () => {
+    const id = await makeReport({ org: "org-road" });
+    const batches = beforeNextBatch(() => as("citizen", () => toggleMeToo({ reportId: id })).then(ok));
+    try {
+      ok(await as("roadStaff", () => changeStatus({ reportId: id, to: "investigating", version: 1 })));
+      // The me too's batch and the status change's, saved at the first try.
+      expect(batches).toHaveBeenCalledTimes(2);
+    } finally {
+      batches.mockRestore();
+    }
+    expect(await row(id)).toMatchObject({ status: "investigating", version: 2, confirmationCount: 1 });
+  });
+
+  it("closing as a duplicate of a report that gets closed meanwhile is refused", async () => {
+    const [copy, original, another] = [await makeReport({ org: "org-road" }), await makeReport({ org: "org-road" }), await makeReport({ org: "org-road" })];
+    const closeAsDuplicateOf = (duplicateOfId: string) =>
+      as("roadManager", () => changeStatus({ reportId: copy, to: "closed", version: 1, closureReason: "duplicate", duplicateOfId }));
+
+    // The original is closed after changeStatus checked it and before its save.
+    const batches = beforeNextBatch(() =>
+      withDb((db) => db.update(reportsTable).set({ status: "closed", closureReason: "invalid" }).where(eq(reportsTable.id, original))),
+    );
+    try {
+      expect(await closeAsDuplicateOf(original)).toMatchObject({ ok: false, error: "duplicate_required" });
+    } finally {
+      batches.mockRestore();
+    }
+    expect(await row(copy)).toMatchObject({ status: "reported", duplicateOfId: null, version: 1 });
+
+    ok(await closeAsDuplicateOf(another));
+    expect(await row(copy)).toMatchObject({ status: "closed", closureReason: "duplicate", duplicateOfId: another, version: 2 });
+  });
+});
+
 describe("me too", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
@@ -408,6 +474,25 @@ describe("flags and moderation", () => {
     ok(await as("admin", () => undoModeration(restored.undo)));
     expect(await find("signedOut", listReports, id)).toBeUndefined();
     expect((await find("admin", adminReports, id))!.flags.map((f) => f.status)).toEqual(["open", "open", "open"]);
+  });
+
+  it("a flag that arrives while an admin moderates is closed too, and Undo opens it again", async () => {
+    const id = await makeReport();
+    ok(await as("citizen", () => flagReport({ reportId: id, reason: "spam", details: "" })));
+    // The second flag comes in after moderateReport read the open flags, before its save.
+    const batches = beforeNextBatch(() => as("roadStaff", () => flagReport({ reportId: id, reason: "other", details: "" })).then(ok));
+    let result: Awaited<ReturnType<typeof moderateReport>>;
+    try {
+      result = await as("admin", () => moderateReport({ reportId: id, action: "dismiss" }));
+    } finally {
+      batches.mockRestore();
+    }
+    const { undo } = ok(result);
+    expect(undo.flagIds).toHaveLength(2);
+    expect((await find("admin", adminReports, id))!.flags.map((f) => f.status)).toEqual(["dismissed", "dismissed"]);
+
+    ok(await as("admin", () => undoModeration(undo)));
+    expect((await find("admin", adminReports, id))!.flags.map((f) => f.status)).toEqual(["open", "open"]);
   });
 });
 
@@ -521,6 +606,81 @@ describe("reading reports from D1", () => {
     expect(await inBox([107, 47.8, 107.2, 48])).toBe(0);
     expect((await read("signedOut", listReports, "?bbox=106.8,47.8,107,48")).some((r) => r.id === id)).toBe(true);
     expect((await read("signedOut", listReports, "?bbox=107,47.8,107.2,48")).some((r) => r.id === id)).toBe(false);
+  });
+});
+
+describe("categories and units that reports use", () => {
+  afterAll(cleanUpReports);
+  afterAll(signOutEveryone);
+
+  type Subcategory = { id: string; name: { mn: string; en: string } };
+  const tree = () => withDb(listCategories);
+  /** The tree as saveCategories takes it, with `change` applied to the roads category. */
+  const roadsChanged = async (change: (subcategories: Subcategory[]) => Subcategory[]) => ({
+    categories: (await tree()).map((c) => {
+      const subcategories = c.subcategories.map((sc) => ({ id: sc.id, name: sc.name }));
+      return { id: c.id, name: c.name, icon: c.icon, subcategories: c.id === "roads" ? change(subcategories) : subcategories };
+    }),
+  });
+
+  it("saveCategories refuses removing a used subcategory", async () => {
+    await makeReport(); // roads › pothole
+    const before = await tree();
+    const withoutPothole = await roadsChanged((subs) => subs.filter((sc) => sc.id !== "pothole"));
+    expect(await as("admin", () => saveCategories(withoutPothole))).toMatchObject({ ok: false, error: "in_use" });
+    expect(await tree()).toEqual(before);
+  });
+
+  it("a report filed while the tree is saved still stops the removal", async () => {
+    const original = await roadsChanged((subs) => subs);
+    const withSinkhole = await roadsChanged((subs) => [...subs, { id: "test-sinkhole", name: { mn: "Суулт", en: "Sinkhole" } }]);
+    ok(await as("admin", () => saveCategories(withSinkhole)));
+    const roads = async () => (await tree()).find((c) => c.id === "roads")!.subcategories.map((sc) => sc.id);
+    expect((await roads()).at(-1)).toBe("test-sinkhole");
+
+    // Nothing uses it when saveCategories checks; a report does by the time the tree is saved.
+    const batches = beforeNextBatch(() => makeReport({ subcategory: "test-sinkhole" }));
+    try {
+      expect(await as("admin", () => saveCategories(original))).toMatchObject({ ok: false, error: "in_use" });
+    } finally {
+      batches.mockRestore();
+    }
+    expect(await roads()).toContain("test-sinkhole");
+
+    // Once nothing uses it any more, it can go.
+    await cleanUpReports();
+    ok(await as("admin", () => saveCategories(original)));
+    expect(await roads()).not.toContain("test-sinkhole");
+  });
+
+  it("saveOrganization refuses removing a unit that staff and reports belong to", async () => {
+    const before = await withDb(listOrganizations);
+    const road = before.find((o) => o.id === "org-road")!;
+    // The seeded road staff and several seeded reports belong to unit-road-a.
+    const withoutUnit = { ...road, units: road.units.filter((u) => u.id !== "unit-road-a") };
+    expect(await as("admin", () => saveOrganization({ organization: withoutUnit }))).toMatchObject({ ok: false, error: "in_use" });
+    expect(await withDb(listOrganizations)).toEqual(before);
+  });
+
+  it("saveOrganization creates a new organization with its units", async () => {
+    const organization = {
+      id: "org-test",
+      name: { mn: "Тест байгууллага", en: "Test organization" },
+      units: [{ id: "unit-test-1", name: { mn: "Баг 1", en: "Crew 1" } }],
+      categories: [],
+      isActive: true,
+    };
+    ok(await as("admin", () => saveOrganization({ organization })));
+    expect((await withDb(listOrganizations)).find((o) => o.id === "org-test")).toEqual(organization);
+    // The audit trail names it by its id, which the database only knew once it was saved.
+    const saved = await withDb((db) =>
+      db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .innerJoin(organizations, eq(organizations.id, auditEvents.targetId))
+        .where(eq(organizations.slug, "org-test")),
+    );
+    expect(saved).toEqual([{ action: "organization.save" }]);
   });
 });
 

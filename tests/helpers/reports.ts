@@ -31,16 +31,18 @@ export interface FixtureOptions {
   /** Slug of the organization it is assigned to, e.g. "org-road". */
   org?: string;
   hidden?: boolean;
+  /** Slug of a subcategory of "roads" (default "pothole"). */
+  subcategory?: string;
 }
 
 /** Inserts a report directly (no action involved) and returns its id. */
-export async function makeReport({ reporter = "otherCitizen", status = "reported", org, hidden = false }: FixtureOptions = {}): Promise<string> {
+export async function makeReport({ reporter = "otherCitizen", status = "reported", org, hidden = false, subcategory = "pothole" }: FixtureOptions = {}): Promise<string> {
   const id = await withDb(async (db) => {
     const [sub] = await db
       .select({ id: subcategories.id, categoryId: subcategories.categoryId })
       .from(subcategories)
       .innerJoin(categories, eq(categories.id, subcategories.categoryId))
-      .where(and(eq(categories.slug, "roads"), eq(subcategories.slug, "pothole")));
+      .where(and(eq(categories.slug, "roads"), eq(subcategories.slug, subcategory)));
     const [organization] = org ? await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, org)) : [];
     if (!sub || (org && !organization)) throw new Error("The seed data is missing. Run npm run db:seed.");
 

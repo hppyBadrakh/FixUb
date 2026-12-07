@@ -2,8 +2,10 @@
 
 // Admin only: decide what a person may do (citizen, organization staff or manager, admin), and
 // block or unblock an account. People appear in the list once they have signed in.
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, isNull, sql } from "drizzle-orm";
 import * as z from "zod";
+import type { Db } from "@/db/client";
+import { inList } from "@/db/sql";
 import {
   auditEvents,
   organizationMembers,
@@ -17,6 +19,7 @@ import {
 } from "@/db/schema";
 import { action } from "@/server/action";
 import { getActor, isBootstrapAdmin, requireRole } from "@/server/actor";
+import { atomically, type Writes } from "@/server/atomic";
 import { AppError } from "@/server/errors";
 import { deletePhotoObjects } from "@/server/photos";
 import { rateLimit } from "@/server/rate-limit";
@@ -48,6 +51,28 @@ const ownersOnly = () => new AppError("forbidden", "Only an owner (ADMIN_EMAILS)
 /** Is this account an admin, in the database or through ADMIN_EMAILS? */
 const isAdminAccount = (u: { platformRole: string; email: string; emailVerified: boolean }) => u.platformRole === "admin" || isBootstrapAdmin(u);
 const adminFields = { id: users.id, platformRole: users.platformRole, email: users.email, emailVerified: users.emailVerified };
+type Target = { id: string; platformRole: "citizen" | "admin"; email: string; emailVerified: boolean };
+
+/** The account an action is about, with what the owner rule needs. Throws `not_found`. */
+async function readTarget(db: Db, id: string): Promise<Target> {
+  const [target] = await db.select(adminFields).from(users).where(eq(users.id, id));
+  if (!target) throw new AppError("not_found");
+  return target;
+}
+
+/**
+ * The guard of a user action: the account still exists, and what makes it an admin (its role,
+ * or a verified ADMIN_EMAILS address) is still what plan read. The owner rule was decided on it.
+ */
+function expectSameTarget(db: Db, w: Writes, target: Target): void {
+  const same = and(
+    eq(users.id, target.id),
+    eq(users.platformRole, target.platformRole),
+    eq(users.email, target.email),
+    eq(users.emailVerified, target.emailVerified),
+  );
+  w.expect(exists(db.select({ one: sql`1` }).from(users).where(same)));
+}
 
 /**
  * Sets everything a person may do in one go: a citizen, an admin, or staff of one organization.
@@ -62,18 +87,17 @@ export async function setUserAccess(input: unknown) {
     if (input.userId === admin.id) throw notYourself("change the access of");
     const { access } = input;
 
-    await db.transaction(async (tx) => {
-      const [target] = await tx.select(adminFields).from(users).where(eq(users.id, input.userId)).for("update");
-      if (!target) throw new AppError("not_found");
+    await atomically(db, async (w) => {
+      const target = await readTarget(db, input.userId);
       if ((access.kind === "admin" || isAdminAccount(target)) && !admin.owner) throw ownersOnly();
 
       let membership: typeof organizationMembers.$inferInsert | null = null;
       if (access.kind === "staff") {
-        const [org] = await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, access.organizationId));
+        const [org] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, access.organizationId));
         if (!org) throw new AppError("not_found", "That organization does not exist.");
         let unitId: string | null = null;
         if (access.unitId) {
-          const [unit] = await tx
+          const [unit] = await db
             .select({ id: organizationUnits.id })
             .from(organizationUnits)
             .where(and(eq(organizationUnits.organizationId, org.id), eq(organizationUnits.slug, access.unitId)));
@@ -83,10 +107,12 @@ export async function setUserAccess(input: unknown) {
         membership = { organizationId: org.id, userId: target.id, role: access.role, unitId };
       }
 
-      await tx.update(users).set({ platformRole: access.kind === "admin" ? "admin" : "citizen", updatedAt: new Date() }).where(eq(users.id, target.id));
-      await tx.delete(organizationMembers).where(eq(organizationMembers.userId, target.id));
-      if (membership) await tx.insert(organizationMembers).values(membership);
-      await tx.insert(auditEvents).values({ actorId: admin.id, action: "user.access", targetType: "user", targetId: target.id, metadata: { ...access } });
+      // The organization and the unit need no guard: the foreign keys refuse one that is gone.
+      expectSameTarget(db, w, target);
+      w.add(db.update(users).set({ platformRole: access.kind === "admin" ? "admin" : "citizen", updatedAt: new Date() }).where(eq(users.id, target.id)));
+      w.add(db.delete(organizationMembers).where(eq(organizationMembers.userId, target.id)));
+      if (membership) w.add(db.insert(organizationMembers).values(membership));
+      w.add(db.insert(auditEvents).values({ actorId: admin.id, action: "user.access", targetType: "user", targetId: target.id, metadata: { ...access } }));
     });
     return {};
   });
@@ -99,24 +125,22 @@ export async function setUserBanned(input: unknown) {
     await rateLimit(db, admin, "console.write");
     if (input.userId === admin.id) throw notYourself("block");
 
-    await db.transaction(async (tx) => {
-      const [target] = await tx.select(adminFields).from(users).where(eq(users.id, input.userId)).for("update");
-      if (target && isAdminAccount(target) && !admin.owner) throw ownersOnly();
-      const changed = await tx
-        .update(users)
-        .set({ bannedAt: input.banned ? new Date() : null, updatedAt: new Date() })
-        .where(eq(users.id, input.userId))
-        .returning({ id: users.id });
-      if (changed.length === 0) throw new AppError("not_found");
+    await atomically(db, async (w) => {
+      const target = await readTarget(db, input.userId);
+      if (isAdminAccount(target) && !admin.owner) throw ownersOnly();
+      expectSameTarget(db, w, target);
+      w.add(db.update(users).set({ bannedAt: input.banned ? new Date() : null, updatedAt: new Date() }).where(eq(users.id, target.id)));
       // getActor() already refuses a banned account; ending its sessions makes that visible at once.
-      if (input.banned) await tx.delete(sessions).where(eq(sessions.userId, input.userId));
-      await tx.insert(auditEvents).values({
-        actorId: admin.id,
-        action: input.banned ? "user.ban" : "user.unban",
-        targetType: "user",
-        targetId: input.userId,
-        metadata: {},
-      });
+      if (input.banned) w.add(db.delete(sessions).where(eq(sessions.userId, target.id)));
+      w.add(
+        db.insert(auditEvents).values({
+          actorId: admin.id,
+          action: input.banned ? "user.ban" : "user.unban",
+          targetType: "user",
+          targetId: target.id,
+          metadata: {},
+        }),
+      );
     });
     return {};
   });
@@ -134,32 +158,42 @@ export async function deleteUser(input: unknown) {
     await rateLimit(db, admin, "console.write");
     if (input.userId === admin.id) throw notYourself("delete");
 
-    const orphans = await db.transaction(async (tx) => {
-      const [target] = await tx.select(adminFields).from(users).where(eq(users.id, input.userId)).for("update");
-      if (!target) throw new AppError("not_found");
+    let orphans: string[] = [];
+    await atomically(db, async (w) => {
+      const target = await readTarget(db, input.userId);
       if (isAdminAccount(target) && !admin.owner) throw ownersOnly();
 
       // The "me too" count on each report is kept by hand: remember which ones lose a vote.
-      const confirmed = await tx.select({ reportId: reportConfirmations.reportId }).from(reportConfirmations).where(eq(reportConfirmations.userId, target.id));
+      const theirs = eq(reportConfirmations.userId, target.id);
+      const reportIds = (await db.select({ reportId: reportConfirmations.reportId }).from(reportConfirmations).where(theirs)).map((c) => c.reportId);
+
+      expectSameTarget(db, w, target);
+      // The recount below covers the reports they had said "me too" on when plan read them.
+      w.expect(sql`(SELECT count(*) FROM ${reportConfirmations} WHERE ${theirs}) = ${reportIds.length}`);
       // Photos uploaded and never attached to anything belong to nobody afterwards.
-      const loose = await tx
-        .delete(reportImages)
-        .where(and(eq(reportImages.uploadedBy, target.id), isNull(reportImages.reportId)))
-        .returning({ key: reportImages.storageKey });
-
-      await tx.delete(users).where(eq(users.id, target.id)); // the database drops or unlinks everything that points at them
-
-      if (confirmed.length) {
-        await tx
-          .update(reports)
-          .set({ confirmationCount: sql`(select count(*) from ${reportConfirmations} where ${reportConfirmations.reportId} = ${reports.id})` })
-          .where(inArray(reports.id, confirmed.map((c) => c.reportId)));
+      const loose = w.add(
+        db
+          .delete(reportImages)
+          .where(and(eq(reportImages.uploadedBy, target.id), isNull(reportImages.reportId)))
+          .returning({ key: reportImages.storageKey }),
+      );
+      w.add(db.delete(users).where(eq(users.id, target.id))); // the database drops or unlinks everything that points at them
+      if (reportIds.length) {
+        w.add(
+          db
+            .update(reports)
+            .set({ confirmationCount: sql`(SELECT count(*) FROM ${reportConfirmations} WHERE ${reportConfirmations.reportId} = ${reports.id})` })
+            .where(inList(reports.id, reportIds)),
+        );
       }
       // The trail says that an account was deleted and by whom, not whose it was.
-      await tx.insert(auditEvents).values({ actorId: admin.id, action: "user.delete", targetType: "user", targetId: target.id, metadata: {} });
-      return loose.map((p) => p.key);
+      w.add(db.insert(auditEvents).values({ actorId: admin.id, action: "user.delete", targetType: "user", targetId: target.id, metadata: {} }));
+      w.afterCommit((results) => {
+        orphans = (results[loose] as { key: string }[]).map((p) => p.key);
+      });
     });
-    await deletePhotoObjects(db, orphans);
+    // R2 can't be part of the batch: its objects go once the rows that point at them are gone.
+    await deletePhotoObjects(orphans);
     return {};
   });
 }
