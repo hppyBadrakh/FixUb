@@ -6,7 +6,7 @@
     "predev": "node scripts/copy-maplibre-worker.mjs",
     "dev": "node scripts/dev.mjs",
     "prebuild": "node scripts/copy-maplibre-worker.mjs",
-    "build": "opennextjs-cloudflare build",
+    "build": "opennextjs-cloudflare build && opennextjs-cloudflare populateCache local",
     "build:next": "next build",
     "start": "next start",
     "preview": "opennextjs-cloudflare preview",

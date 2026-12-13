@@ -15,6 +15,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // No `X-Powered-By: Next.js`: it tells scanners what to try and helps no one else.
+  poweredByHeader: false,
   // cacheComponents and partialPrefetching stay off: they hang on the Cloudflare Workers runtime
   // (every request returns 500), and FixUB gains nothing from them: its pages show live data.
   reactCompiler: true,

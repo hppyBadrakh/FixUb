@@ -276,7 +276,8 @@ time, install the browser: `npx playwright install chromium`.
 
 Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run build` and
 `npx wrangler deploy` commands. `npm run build` runs the OpenNext adapter, which calls
-`npm run build:next` (plain `next build`) and writes the Worker to `.open-next/`.
+`npm run build:next` (plain `next build`) and writes the Worker to `.open-next/`, then copies
+the prerendered pages into the Worker's static assets (`opennextjs-cloudflare populateCache local`).
 
 - `wrangler.jsonc` sets the Worker name. Its `WORKER_SELF_REFERENCE` service must match that name.
 - Production values for the variables above are set as **secrets** in the Cloudflare dashboard
@@ -299,7 +300,17 @@ Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run 
   `tests/outbox-engine.test.ts` covers the logic and `e2e/offline-queue.spec.ts` the whole path.
 - Keep `cacheComponents` and `partialPrefetching` off in `next.config.ts`: with them on, every
   page returns 500 on Workers.
-- The Worker is about 2.45 MB compressed; the free plan allows 3 MB. Check
+- **Prerendered pages are not rendered again per request** (`open-next.config.ts`). Pages without
+  server data (/, /login, /statistics, the console shells…) are built once and served from the
+  static assets, before Next.js starts: the response carries `x-nextjs-cache: HIT`. Their data
+  comes from `/api/v1` in the browser. A page that one day needs `revalidate` (ISR) would need an
+  R2 or KV cache instead: this one is read-only.
+- **The first API requests start with the page.** The root layout preloads `/api/v1/me`,
+  `/reports`, `/organizations` and `/categories` (`src/app/layout.tsx`), which the store asks for
+  on every page. Change that list when the store's first requests change, or the browser loads
+  them twice. `fetchApi` sends no extra headers for the same reason. On a browser's very first
+  visit they are still loaded twice, once: the service worker takes over the page halfway through.
+- The Worker is about 2.2 MB compressed; the free plan allows 3 MB. Check
   `npx wrangler deploy --dry-run` before adding a large library.
 
 Requires Node 22+ and a network connection for the map tiles (OpenFreeMap / OpenStreetMap).
@@ -538,8 +549,9 @@ What keeps the site running, what it costs, and what to do before real traffic.
   but only when run by hand: Cloudflare blocks GitHub's servers from reaching ubfix.site, so on
   a schedule it would fail every time. It is useful against an address Cloudflare doesn't
   guard, or after that block is lifted.
-- **Errors and logs**: Cloudflare dashboard → Workers → fixub → Observability. Server errors are
-  logged with a `[server]` prefix. There is no error-tracking service or paging yet.
+- **Errors, logs and traces**: Cloudflare dashboard → Workers → fixub → Observability. Server errors are
+  logged with a `[server]` prefix. Traces (on in `wrangler.jsonc`) split a slow request into its D1
+  queries, R2 reads and outside fetches. There is no error-tracking service or paging yet.
 
 ### Backups
 
@@ -561,7 +573,7 @@ Backups are D1's:
 | Limit | Free | Why it matters here |
 | --- | --- | --- |
 | Cloudflare Workers requests | 100,000 a day | An open console tab re-reads its lists every 15 s (about 6 requests): roughly 35,000 requests in a working day **per person**. A visitor's tab re-reads once a minute. Three staff with the console open all day use the whole allowance. The paid plan ($5 a month) includes 10 million requests a month |
-| Worker size | 3 MB compressed | The Worker is about 2.45 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
+| Worker size | 3 MB compressed | The Worker is about 2.2 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
 | Worker CPU time | 10 ms per request | Large lists (the admin's, with every report) are the first to hit it. The paid plan allows 30 s |
 | D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | Lists read many rows: an open console polling all day is the first to use the reads. The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
 | R2 | 10 GB, then paid | Photos live here (`fixub-photos`) |
@@ -594,8 +606,10 @@ This is not set up: it needs the two dashboards.
 ### Security
 
 - Every answer carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`,
-  `Permissions-Policy` (camera and location for our own pages only) and HSTS (`next.config.ts`).
-  There is no Content-Security-Policy yet.
+  `Permissions-Policy` (camera and location for our own pages only) and HSTS (`next.config.ts`),
+  and no `X-Powered-By`. There is no Content-Security-Policy yet.
+- `/robots.txt` keeps crawlers out of the consoles, the API and personal pages, and points to
+  `/sitemap.xml` (the public pages). Both take the site's address from `BETTER_AUTH_URL`.
 - Permissions are checked on the server for every action and endpoint, and the permission
   matrix test fails when one is added without a rule.
 - Not done: a load test and an outside security review.
