@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { MapPinOff, Search, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
-import { EmptyState, PageSkeleton, SampleDataPill, useToast } from "@/components/ui/feedback";
+import { EmptyState, SampleDataPill, Skeleton, useToast } from "@/components/ui/feedback";
 import { ReportRow } from "@/components/fixub/report-parts";
 import { ReportMap } from "@/components/fixub/report-map";
 import { Photo } from "@/components/fixub/photo";
@@ -136,7 +136,7 @@ export function HomeExplorer() {
   // Nothing found: open the sheet so the "no reports match" message and its button are in view.
   const sheetSnap: SheetSnap = shown.length === 0 && snap === 0 ? 1 : snap;
 
-  if (!ready) return <PageSkeleton />;
+  if (!ready) return <HomeLoading />;
 
   // One field for both jobs: a reference number opens that report, anything else narrows the map and list.
   const onSearch = async (e: React.FormEvent) => {
@@ -235,68 +235,68 @@ export function HomeExplorer() {
   ];
 
   return (
-    // On a phone the page is exactly one screen (between the header and the tab bar): a finger on the
-    // map pans the map, so nothing the visitor needs may sit below it.
-    <div className={cn("mx-auto max-w-[1120px] px-4 md:px-6", !wide && "flex h-[max(520px,calc(100dvh-124px-env(safe-area-inset-bottom)))] flex-col")}>
-      {/* Numbers first, then one search field */}
-      <section className="pt-5 md:grid md:grid-cols-[1.2fr_1fr] md:items-end md:gap-10 md:pt-9" aria-labelledby="home-title">
-        <div>
-          <h1 id="home-title" className="text-[28px] font-[700] leading-[34px] tracking-tight md:text-display">
+    // Laid out by HomeShell's grid, under its heading.
+    <>
+      <HomeSummary
+        counts={
+          <>
             <span className="text-brand tnum">{stats.open}</span> {t("нээлттэй", "open")} ·{" "}
             <span className="text-[var(--status-resolved-text)] tnum">{stats.resolved}</span> {t("засагдсан", "fixed")}
-          </h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-ink-subtle">
+          </>
+        }
+        details={
+          <>
             <span>
               {t("Сүүлийн 30 хоног", "Last 30 days")}
               {stats.medianResponse !== null && ` · ${t("анхны хариу", "first reply in")} ${formatHours(stats.medianResponse, lang)}`}
             </span>
             <SampleDataPill />
-          </p>
-        </div>
-        <form onSubmit={onSearch} className="mt-3.5 md:mt-0" noValidate role="search">
-          <label htmlFor="home-search" className="sr-only">
-            {t("Гудамж, дүүрэг эсвэл мэдээллийн дугаараар хайх", "Search by street, district or report number")}
-          </label>
-          <div className="relative">
-            <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
-            <input
-              id="home-search"
-              type="search"
-              enterKeyHint="search"
-              autoComplete="off"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setTrackError("");
-              }}
-              placeholder={t("Гудамж, дүүрэг эсвэл дугаар", "Street, district or report number")}
-              aria-invalid={!!trackError || undefined}
-              aria-describedby={trackError ? "search-err" : undefined}
-              className="h-[52px] w-full rounded-md border border-line-strong bg-surface pl-11 pr-11 text-body placeholder:text-ink-subtle [&::-webkit-search-cancel-button]:hidden"
-            />
-            {q && (
-              // IconButton is `position: relative` itself, so it can't be absolutely placed directly.
-              <span className="absolute right-1 top-1/2 -translate-y-1/2">
-                <IconButton
-                  icon={X}
-                  label={t("Цэвэрлэх", "Clear")}
-                  onClick={() => {
-                    setQ("");
-                    setTrackError("");
-                  }}
-                />
-              </span>
-            )}
-          </div>
-          {trackError && (
-            <p id="search-err" role="alert" className="mt-1.5 text-small font-[550] text-danger">
-              {trackError}
-            </p>
+          </>
+        }
+      />
+      <form onSubmit={onSearch} className={SEARCH_CELL} noValidate role="search">
+        <label htmlFor="home-search" className="sr-only">
+          {t("Гудамж, дүүрэг эсвэл мэдээллийн дугаараар хайх", "Search by street, district or report number")}
+        </label>
+        <div className="relative">
+          <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
+          <input
+            id="home-search"
+            type="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setTrackError("");
+            }}
+            placeholder={t("Гудамж, дүүрэг эсвэл дугаар", "Street, district or report number")}
+            aria-invalid={!!trackError || undefined}
+            aria-describedby={trackError ? "search-err" : undefined}
+            className="h-[52px] w-full rounded-md border border-line-strong bg-surface pl-11 pr-11 text-body placeholder:text-ink-subtle [&::-webkit-search-cancel-button]:hidden"
+          />
+          {q && (
+            // IconButton is `position: relative` itself, so it can't be absolutely placed directly.
+            <span className="absolute right-1 top-1/2 -translate-y-1/2">
+              <IconButton
+                icon={X}
+                label={t("Цэвэрлэх", "Clear")}
+                onClick={() => {
+                  setQ("");
+                  setTrackError("");
+                }}
+              />
+            </span>
           )}
-        </form>
-      </section>
+        </div>
+        {trackError && (
+          <p id="search-err" role="alert" className="mt-1.5 text-small font-[550] text-danger">
+            {trackError}
+          </p>
+        )}
+      </form>
 
-      <section className={cn("mt-3", !wide && "flex min-h-0 flex-1 flex-col")} aria-label={t("Улаанбаатар дахь мэдээллүүд", "Reports in Ulaanbaatar")}>
+      <section className={cn("mt-3 md:col-span-2", !wide && "flex min-h-0 flex-1 flex-col")} aria-label={t("Улаанбаатар дахь мэдээллүүд", "Reports in Ulaanbaatar")}>
         <div role="group" aria-label={t("Төлвөөр шүүх", "Filter by status")} className="grid grid-cols-3 gap-1 rounded-md bg-surface-sunken p-1">
           {tabs.map((x) => (
             <button
@@ -373,8 +373,69 @@ export function HomeExplorer() {
         {wide && mapCredit("mt-2")}
       </section>
 
-      {wide && fixedRail("mb-10 mt-8")}
+      {wide && fixedRail("mb-10 mt-8 md:col-span-2")}
+    </>
+  );
+}
+
+/** Where the search field sits: under the numbers on a phone, beside them on a wider screen. */
+const SEARCH_CELL = "mt-3.5 md:col-start-2 md:row-span-3 md:row-start-1 md:mt-0 md:self-end";
+
+/**
+ * The page's frame and its heading, drawn once and never replaced. The heading is plain text, so
+ * it is in the HTML the server sends and is the first large thing on screen: the page's Largest
+ * Contentful Paint. Everything that needs the reports or the URL (HomeExplorer, or HomeLoading
+ * until then) fills the same grid below it. Keeping the heading out of the Suspense boundary
+ * matters: a heading redrawn later, in the web font, would count as a new, later LCP.
+ *
+ * Keep the heading short enough for one line on a 360 px phone, and larger on screen than the
+ * lines under it: if it wraps, the map loses height; if a later line is larger, that line becomes
+ * the LCP and is drawn only once the reports arrive.
+ *
+ * On a phone the page is exactly one screen (between the header and the tab bar): a finger on the
+ * map pans the map, so nothing the visitor needs may sit below it.
+ */
+export function HomeShell({ children }: { children: React.ReactNode }) {
+  const { t } = useT();
+  return (
+    <div className="mx-auto max-w-[1120px] px-4 pt-5 max-md:flex max-md:h-[max(520px,calc(100dvh-124px-env(safe-area-inset-bottom)))] max-md:flex-col md:grid md:grid-cols-[1.2fr_1fr] md:gap-x-10 md:px-6 md:pt-9">
+      <h1 id="home-title" className="text-[28px] font-[700] leading-[34px] tracking-tight md:col-start-1 md:row-start-1 md:text-display">
+        {t("Хотоо хамтдаа засъя", "Let's fix our city")}
+      </h1>
+      {children}
     </div>
+  );
+}
+
+/** The numbers under the heading: open and fixed, then the last 30 days. Placeholders keep their height. */
+function HomeSummary({ counts, details }: { counts?: React.ReactNode; details?: React.ReactNode }) {
+  return (
+    <>
+      <p className="mt-1 text-label font-[600] text-ink-muted md:col-start-1">{counts ?? <LineSkeleton className="h-4 w-44" />}</p>
+      <p className="mt-0.5 flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 text-small text-ink-subtle md:col-start-1">
+        {details ?? <LineSkeleton className="h-4 w-40" />}
+      </p>
+    </>
+  );
+}
+
+/** A placeholder that may sit inside a <p> (Skeleton is a <div>, which a <p> can't hold). */
+function LineSkeleton({ className }: { className: string }) {
+  return <span aria-hidden className={cn("inline-block rounded-xs align-middle fx-skeleton", className)} />;
+}
+
+/** Inside HomeShell before the reports have arrived: also the page's Suspense fallback. */
+export function HomeLoading() {
+  return (
+    <>
+      <HomeSummary />
+      <Skeleton className={cn(SEARCH_CELL, "h-[52px]")} />
+      <div className="mb-3 mt-3 flex min-h-0 flex-1 flex-col gap-2.5 md:col-span-2" aria-busy="true">
+        <Skeleton className="h-14 shrink-0" />
+        <Skeleton className="h-11 shrink-0" />
+        <Skeleton className="min-h-[200px] flex-1 md:h-[640px] md:flex-none" />
+      </div>
+    </>
   );
 }
 
