@@ -1,16 +1,18 @@
 import "server-only";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { and, eq, isNull } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
-import { photoBlobs, reportImages, reports } from "@/db/schema";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { inList } from "@/db/sql";
+import { reportImages, reports, reportStatusEvents } from "@/db/schema";
 import type { UploadedPhoto } from "@/lib/api/types";
 import { LIMITS } from "@/lib/meta";
+import type { Writes } from "./atomic";
 import { AppError } from "./errors";
 import { isPublic } from "./queries/reports";
 
 // Photos: the bytes live in Cloudflare R2 (binding `PHOTOS`), one row per photo in
-// `report_images`. A deployment without the binding keeps the bytes in Postgres instead
-// (`photo_blobs`), so photos work everywhere; R2 takes over as soon as the binding exists.
+// `report_images`. There is no other place for them: a D1 row holds at most 2 MB and a photo
+// may be 4 MB, so a Worker without the binding refuses photos (`not_configured`).
 //
 // A photo is uploaded before the thing it belongs to exists:
 //
@@ -30,24 +32,6 @@ export interface PhotoBucket {
   delete(key: string): Promise<void>;
 }
 
-/** The same three operations on the `photo_blobs` table. */
-function databaseBucket(db: Db | Tx): PhotoBucket {
-  return {
-    async put(key, value) {
-      await db.insert(photoBlobs).values({ storageKey: key, bytes: value }).onConflictDoNothing();
-    },
-    async get(key) {
-      const [row] = await db.select({ bytes: photoBlobs.bytes }).from(photoBlobs).where(eq(photoBlobs.storageKey, key));
-      if (!row) return null;
-      const bytes = new Uint8Array(row.bytes); // a copy: its buffer holds exactly the photo
-      return { arrayBuffer: async () => bytes.buffer };
-    },
-    async delete(key) {
-      await db.delete(photoBlobs).where(eq(photoBlobs.storageKey, key));
-    },
-  };
-}
-
 /** The R2 bucket, or null where this Worker has no `PHOTOS` binding. */
 async function r2Bucket(): Promise<PhotoBucket | null> {
   try {
@@ -58,36 +42,21 @@ async function r2Bucket(): Promise<PhotoBucket | null> {
   }
 }
 
-/** Where photo bytes go: the R2 bucket if there is one, else Postgres. */
-export async function photoBucket(db: Db | Tx): Promise<PhotoBucket> {
-  return (await r2Bucket()) ?? databaseBucket(db);
-}
-
-/** Removes photo bytes from wherever they are (both stores are tried). */
-export async function deletePhotoObjects(db: Db | Tx, keys: readonly string[]): Promise<void> {
-  const r2 = await r2Bucket();
-  for (const key of keys) {
-    if (r2) await r2.delete(key).catch(() => {});
-    await databaseBucket(db).delete(key);
-  }
+/** Where photo bytes live: the R2 bucket. Throws `not_configured` where this Worker has none. */
+export async function photoBucket(): Promise<PhotoBucket> {
+  const bucket = await r2Bucket();
+  if (!bucket) throw new AppError("not_configured", "This Worker has no R2 binding PHOTOS.");
+  return bucket;
 }
 
 /**
- * Reads a photo from wherever it is. A photo stored in Postgres before the bucket existed is
- * moved to R2 the first time it is read, so the table empties itself with use.
+ * Removes photo bytes from R2. Call it after the rows are deleted; a failure here only leaves an
+ * object nothing points at, so it never fails the action. Without a binding nothing was stored.
  */
-async function readPhoto(db: Db | Tx, key: string) {
-  const fromTable = databaseBucket(db);
-  const r2 = await r2Bucket();
-  if (!r2) return fromTable.get(key);
-  const object = await r2.get(key);
-  if (object) return object;
-  const old = await fromTable.get(key);
-  if (!old) return null;
-  const bytes = new Uint8Array(await old.arrayBuffer());
-  await r2.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" } });
-  await fromTable.delete(key);
-  return { arrayBuffer: async () => bytes.buffer };
+export async function deletePhotoObjects(keys: readonly string[]): Promise<void> {
+  const bucket = await r2Bucket();
+  if (!bucket) return;
+  await Promise.all(keys.map((key) => bucket.delete(key).catch(() => {})));
 }
 
 /**
@@ -131,13 +100,13 @@ const storageKey = (id: string) => `photos/${id}.jpg`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Checks the bytes, stores them in R2 and records the photo as uploaded by `actor`. */
-export async function storePhoto(db: Db | Tx, actor: { id: string }, bytes: Uint8Array): Promise<UploadedPhoto> {
+export async function storePhoto(db: Db, actor: { id: string }, bytes: Uint8Array): Promise<UploadedPhoto> {
   if (bytes.length === 0) throw new AppError("photo_required", "The request has no photo in it.");
   if (bytes.length > PHOTO_MAX_BYTES) throw new AppError("invalid_input", "The photo is larger than 4 MB.");
   const size = readJpegSize(bytes);
   if (!size) throw new AppError("invalid_input", "The file is not a JPEG photo.");
 
-  const bucket = await photoBucket(db);
+  const bucket = await photoBucket();
   const id = crypto.randomUUID();
   await bucket.put(storageKey(id), bytes, { httpMetadata: { contentType: "image/jpeg" } });
   try {
@@ -161,52 +130,67 @@ export async function storePhoto(db: Db | Tx, actor: { id: string }, bytes: Uint
 const notYours = () =>
   new AppError("invalid_input", "A photo in the request was not uploaded by you, or is already used.");
 
+/** Photos this person uploaded and hasn't attached to anything yet: the only ones they may attach. */
+const looseUploadOf = (actor: { id: string }) => and(eq(reportImages.uploadedBy, actor.id), isNull(reportImages.reportId));
+
 /**
- * Attaches the photos a citizen uploaded to their new report, in the order given. Call it
- * inside the transaction that creates the report, so a refusal rolls the report back:
+ * Attaches the photos a citizen uploaded to their new report, in the order given. Call it in the
+ * `atomically()` plan that creates the report, so a refusal saves nothing:
  *
- *   await db.transaction(async (tx) => {
- *     const [report] = await tx.insert(reports).values({ … }).returning({ id: reports.id });
- *     await attachReportPhotos(tx, actor, report.id, input.photoIds);
+ *   await atomically(db, async (w) => {
+ *     w.add(db.insert(reports).values({ id: reportId, … }));
+ *     await attachReportPhotos(db, w, actor, reportId, input.photoIds);
  *   });
  *
  * Refuses (`invalid_input`) a photo that someone else uploaded or that is already attached.
  */
 export async function attachReportPhotos(
-  tx: Db | Tx,
+  db: Db,
+  w: Writes,
   actor: { id: string },
   reportId: string,
   photoIds: readonly string[],
 ): Promise<void> {
   if (photoIds.length > LIMITS.photosMax) throw new AppError("too_many_photos");
   if (new Set(photoIds).size !== photoIds.length || !photoIds.every((id) => UUID.test(id))) throw notYours();
+  if (photoIds.length === 0) return;
+  const free = await db
+    .select({ id: reportImages.id })
+    .from(reportImages)
+    .where(and(inList(reportImages.id, photoIds), looseUploadOf(actor)));
+  if (free.length !== photoIds.length) throw notYours();
+
   for (const [position, id] of photoIds.entries()) {
-    const attached = await tx
-      .update(reportImages)
-      .set({ reportId, position })
-      .where(and(eq(reportImages.id, id), eq(reportImages.uploadedBy, actor.id), isNull(reportImages.reportId)))
-      .returning({ id: reportImages.id });
-    if (attached.length === 0) throw notYours();
+    w.add(db.update(reportImages).set({ reportId, position }).where(and(eq(reportImages.id, id), looseUploadOf(actor))));
   }
+  // After the updates: a photo someone attached elsewhere since the check was not updated, and
+  // this fails the batch (the plan then runs again and refuses it).
+  w.expect(sql`(SELECT count(*) FROM ${reportImages} WHERE ${inList(reportImages.id, photoIds)} AND ${reportImages.reportId} = ${reportId}) = ${photoIds.length}`);
 }
 
 /**
- * Attaches the completion photo staff uploaded to the status change that resolves a report.
- * Call it inside the same transaction as the status event. Same refusals as attachReportPhotos.
+ * Attaches the completion photo staff uploaded to the status change that resolves a report: the
+ * report's newest status event. Queue it after that event's insert, in the same `atomically()`
+ * plan. Same refusals as attachReportPhotos.
  */
-export async function attachCompletionPhoto(
-  tx: Db | Tx,
-  actor: { id: string },
-  target: { reportId: string; statusEventId: number },
-  photoId: string,
-): Promise<void> {
+export async function attachCompletionPhoto(db: Db, w: Writes, actor: { id: string }, reportId: string, photoId: string): Promise<void> {
   if (!UUID.test(photoId)) throw notYours();
-  const attached = await tx
-    .update(reportImages)
-    .set({ reportId: target.reportId, statusEventId: target.statusEventId, position: 0 })
-    .where(and(eq(reportImages.id, photoId), eq(reportImages.uploadedBy, actor.id), isNull(reportImages.reportId)))
-    .returning({ id: reportImages.id });
-  if (attached.length === 0) throw notYours();
+  const [free] = await db
+    .select({ id: reportImages.id })
+    .from(reportImages)
+    .where(and(eq(reportImages.id, photoId), looseUploadOf(actor)));
+  if (!free) throw notYours();
+
+  const newestEvent = sql`(SELECT max(${reportStatusEvents.id}) FROM ${reportStatusEvents} WHERE ${reportStatusEvents.reportId} = ${reportId})`;
+  w.add(
+    db
+      .update(reportImages)
+      .set({ reportId, statusEventId: newestEvent, position: 0 })
+      .where(and(eq(reportImages.id, photoId), looseUploadOf(actor))),
+  );
+  w.expect(
+    sql`EXISTS (SELECT 1 FROM ${reportImages} WHERE ${reportImages.id} = ${photoId} AND ${reportImages.reportId} = ${reportId} AND ${reportImages.statusEventId} = ${newestEvent})`,
+  );
 }
 
 /**
@@ -217,7 +201,7 @@ export async function attachCompletionPhoto(
  * Everything else is `not_found` (404), so a hidden photo can't be told from a missing one.
  */
 export async function loadPhoto(
-  db: Db | Tx,
+  db: Db,
   actor: { id: string; role: string } | null,
   id: string,
 ): Promise<{ bytes: ArrayBuffer; contentType: string }> {
@@ -239,7 +223,7 @@ export async function loadPhoto(
   const isInsider = !!actor && (actor.role === "admin" || actor.id === photo.uploadedBy);
   if (!shown && !isInsider) throw new AppError("not_found");
 
-  const object = await readPhoto(db, photo.storageKey);
+  const object = await (await photoBucket()).get(photo.storageKey);
   if (!object) throw new AppError("not_found");
   return { bytes: await object.arrayBuffer(), contentType: photo.contentType };
 }

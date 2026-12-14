@@ -42,7 +42,9 @@ export class ApiError extends Error {
 export async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { credentials: "same-origin", ...init, headers: { Accept: "application/json", ...init?.headers } });
+    // No extra headers (not even Accept; /api/v1 always answers JSON): Chrome only hands over a
+    // preloaded answer (src/app/layout.tsx) to a request with the same headers as the preload.
+    res = await fetch(path, { credentials: "same-origin", ...init });
   } catch {
     throw new ApiError("internal", "Network error: the server can't be reached.", 0);
   }

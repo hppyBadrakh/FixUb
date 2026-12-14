@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, eq, gte, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
-import type { Db, Tx } from "@/db/client";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import type { Db } from "@/db/client";
 import { moderationFlags, organizations, organizationUnits, reports, reportStatusEvents } from "@/db/schema";
 import type { DashboardResponse } from "@/lib/api/types";
 import { AGE_BUCKETS } from "@/lib/domain/metrics";
@@ -22,10 +22,22 @@ const DAY = 864e5;
 const at = (ms: number) => new Date(ms);
 
 /** How many rows match `cond`. */
-const countIf = (cond: SQL | undefined) => sql<number>`(count(*) filter (where ${cond}))::int`;
+const countIf = (cond: SQL | undefined) => sql<number>`count(*) FILTER (WHERE ${cond})`;
 
 /** The local day ("2026-11-22") of a timestamp column, as `dayKey` gives it. */
-const localDay = (column: PgColumn) => sql<string>`to_char(${column} at time zone 'Asia/Ulaanbaatar', 'YYYY-MM-DD')`;
+// Ulaanbaatar is a fixed UTC+8 (no daylight saving), so adding 8 hours is exact.
+const localDay = (column: SQLiteColumn) => sql<string>`strftime('%Y-%m-%d', ${column} / 1000, 'unixepoch', '+8 hours')`;
+
+/**
+ * The median, like `percentile_cont(0.5)`: the average of the two middle values for an even
+ * count, null for none. SQLite has no such aggregate, so it is computed here.
+ */
+export function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
 export interface DashboardOptions {
   /** Which reports, on top of "visible": e.g. a staff member's organization. Undefined = all. */
@@ -38,7 +50,7 @@ export interface DashboardOptions {
   withFlags?: boolean;
 }
 
-export async function loadDashboard(db: Db | Tx, { scope, now, days, withFlags = false }: DashboardOptions): Promise<DashboardResponse> {
+export async function loadDashboard(db: Db, { scope, now, days, withFlags = false }: DashboardOptions): Promise<DashboardResponse> {
   const base = and(whereVisible, scope);
   const open = inArray(reports.status, OPEN_STATUSES);
   const end = at(now + 1);
@@ -50,23 +62,21 @@ export async function loadDashboard(db: Db | Tx, { scope, now, days, withFlags =
   const firstResponse = db
     .select({
       createdAt: reports.createdAt,
-      hours: sql<number>`(extract(epoch from min(${reportStatusEvents.createdAt}) - ${reports.createdAt}) / 3600)::float8`.as("hours"),
+      hours: sql<number>`(min(${reportStatusEvents.createdAt}) - ${reports.createdAt}) / 3600000.0`,
     })
     .from(reports)
     .innerJoin(reportStatusEvents, and(eq(reportStatusEvents.reportId, reports.id), isNotNull(reportStatusEvents.fromStatus)))
     .where(and(base, gte(reports.createdAt, prevSince), lt(reports.createdAt, end)))
-    .groupBy(reports.id)
-    .as("first_response");
-  const median = (cond: SQL) => sql<number | null>`percentile_cont(0.5) within group (order by ${firstResponse.hours}) filter (where ${cond})`;
+    .groupBy(reports.id);
 
   const resolvedEvents = and(base, eq(reportStatusEvents.toStatus, "resolved"));
   const resolvedIn = (from: Date, to: Date) =>
-    sql<number>`(count(distinct ${reportStatusEvents.reportId}) filter (where ${and(gte(reportStatusEvents.createdAt, from), lt(reportStatusEvents.createdAt, to))}))::int`;
+    sql<number>`count(DISTINCT CASE WHEN ${and(gte(reportStatusEvents.createdAt, from), lt(reportStatusEvents.createdAt, to))} THEN ${reportStatusEvents.reportId} END)`;
 
   // The series covers 14 local days; a day is at most 24 h, so 14 × 24 h back reaches its start.
   const seriesStart = at(now - 14 * DAY);
 
-  const [[counts], [ages], [resolved], [medians], incoming, resolvedDaily, workload, flagged] = await Promise.all([
+  const [[counts], [ages], [resolved], responses, incoming, resolvedDaily, workload, flagged] = await Promise.all([
     db
       .select({
         open: countIf(open),
@@ -103,9 +113,7 @@ export async function loadDashboard(db: Db | Tx, { scope, now, days, withFlags =
       .from(reportStatusEvents)
       .innerJoin(reports, eq(reports.id, reportStatusEvents.reportId))
       .where(resolvedEvents),
-    db
-      .select({ current: median(gte(firstResponse.createdAt, since)), previous: median(lt(firstResponse.createdAt, since)) })
-      .from(firstResponse),
+    firstResponse,
     db
       .select({ day: localDay(reports.createdAt), n: count() })
       .from(reports)
@@ -128,7 +136,7 @@ export async function loadDashboard(db: Db | Tx, { scope, now, days, withFlags =
       .orderBy(sql`count(*) desc`, organizations.slug, organizationUnits.slug),
     // Flags are counted on every report, hidden ones included: hiding doesn't settle a flag.
     withFlags
-      ? db.select({ n: sql<number>`count(distinct ${moderationFlags.reportId})::int` }).from(moderationFlags).where(eq(moderationFlags.status, "open"))
+      ? db.select({ n: sql<number>`count(DISTINCT ${moderationFlags.reportId})` }).from(moderationFlags).where(eq(moderationFlags.status, "open"))
       : Promise.resolve(null),
   ]);
 
@@ -138,6 +146,10 @@ export async function loadDashboard(db: Db | Tx, { scope, now, days, withFlags =
     const byDay = new Map(rows.map((r) => [r.day, r.n]));
     return labels.map((ts) => byDay.get(dayKey(ts)) ?? 0);
   };
+
+  // Medians in hours, over the first responses of each period.
+  const hoursSince = (from: (createdAt: Date) => boolean) => median(responses.filter((r) => from(r.createdAt)).map((r) => r.hours));
+  const medians = { current: hoursSince((t) => t >= since), previous: hoursSince((t) => t < since) };
 
   return {
     now,

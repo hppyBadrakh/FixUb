@@ -1,15 +1,15 @@
 import "server-only";
 import { asc, count } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
 import { categories, reports, subcategories } from "@/db/schema";
 import type { ApiCategory } from "@/lib/api/types";
 import type { IconKey } from "@/lib/types";
 
 /**
  * The whole category tree in display order. Public ids are the slugs ("roads", "pothole"),
- * never the numeric database ids. Takes `Db | Tx` so it also works inside a transaction.
+ * never the numeric database ids.
  */
-export async function listCategories(db: Db | Tx): Promise<ApiCategory[]> {
+export async function listCategories(db: Db): Promise<ApiCategory[]> {
   const [cats, subs, usage] = await Promise.all([
     db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
     db.select().from(subcategories).orderBy(asc(subcategories.sortOrder), asc(subcategories.id)),

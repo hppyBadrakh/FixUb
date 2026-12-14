@@ -1,22 +1,26 @@
 import "server-only";
-import { asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import { asc, count, desc, eq, or, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
 import { organizationMembers, organizations, organizationUnits, users } from "@/db/schema";
 import type { AccountsResponse } from "@/lib/api/types";
+import { searchKey } from "@/lib/search-key";
 import { isBootstrapAdmin } from "@/server/actor";
+
+export { searchKey };
 
 /** How many accounts one answer holds; `total` says whether there are more. */
 const MAX_ACCOUNTS = 200;
-
-/** Escapes what LIKE treats as a wildcard, so a search for "50%" finds exactly that. */
-const literal = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /**
  * Accounts for the admin's Users page: admins first, then staff, then everyone else by newest.
  * `q` searches name and email. Each comes with the one organization the person works for, if any.
  */
-export async function listAccounts(db: Db | Tx, q?: string): Promise<AccountsResponse> {
-  const where = q ? or(ilike(users.name, `%${literal(q)}%`), ilike(users.email, `%${literal(q)}%`)) : undefined;
+export async function listAccounts(db: Db, q?: string): Promise<AccountsResponse> {
+  // instr() rather than LIKE: it has no wildcards to escape (so "50%" means 50%) and D1 refuses
+  // LIKE patterns over 50 bytes, which a Cyrillic query reaches in 25 letters. Emails are ASCII.
+  const where = q
+    ? or(sql`instr(${users.nameSearch}, ${searchKey(q)}) > 0`, sql`instr(lower(${users.email}), ${q.toLowerCase()}) > 0`)
+    : undefined;
   const [rows, [{ total }]] = await Promise.all([
     db
       .select({

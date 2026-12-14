@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq, lt, sql } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
 import { rateLimitBuckets } from "@/db/schema";
 import { AppError } from "./errors";
 
@@ -32,12 +32,12 @@ export type RateLimitName = keyof typeof RATE_LIMITS;
  *   const actor = requireActor(await getActor(db));
  *   await rateLimit(db, actor, "report.create");
  *
- * Fixed windows in Postgres (`rate_limit_buckets`), because a Worker has no memory between
+ * Fixed windows in D1 (`rate_limit_buckets`), because a Worker has no memory between
  * requests. The count is one atomic upsert, so parallel requests can't slip past the limit.
- * Refused attempts count too. Pass `db`, not a transaction handle you might roll back.
+ * Refused attempts count too.
  */
 export async function rateLimit(
-  db: Db | Tx,
+  db: Db,
   actor: { id: string },
   name: RateLimitName,
   now: number = Date.now(),

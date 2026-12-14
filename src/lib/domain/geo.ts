@@ -23,7 +23,7 @@ export function inServiceArea(p: LngLat): boolean {
 
 /**
  * Approximate district from the nearest district centre. A first approximation;
- * the real system would use district polygons in PostGIS.
+ * the real system would use district polygons.
  */
 export function guessDistrict(p: LngLat): DistrictId {
   let best: DistrictId = "sukhbaatar";

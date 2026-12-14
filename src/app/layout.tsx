@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Golos_Text } from "next/font/google";
+import { preload } from "react-dom";
 import { LangProvider } from "@/lib/i18n";
 import { FixubProvider } from "@/lib/store";
 import { ToastProvider } from "@/components/ui/feedback";
@@ -38,7 +39,14 @@ export const viewport: Viewport = {
 // Applies the saved theme before paint so there is no flash.
 const themeScript = `try{var t=localStorage.getItem("fixub-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch(e){}`;
 
+// What every page asks the server for first (src/lib/store.tsx). Without these the browser only
+// asks once the JavaScript has loaded, and the lists only after /api/v1/me has answered: two trips
+// in a row on a slow phone. Preloaded, all four start with the page. `crossOrigin: "anonymous"` is
+// what makes the store's fetch() (credentials "same-origin") reuse the preloaded answer.
+const FIRST_REQUESTS = ["/api/v1/me", "/api/v1/reports", "/api/v1/organizations", "/api/v1/categories"];
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  for (const href of FIRST_REQUESTS) preload(href, { as: "fetch", crossOrigin: "anonymous" });
   return (
     <html lang="mn" className={`${golos.variable} h-full antialiased`} suppressHydrationWarning>
       <head>

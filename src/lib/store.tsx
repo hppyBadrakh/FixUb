@@ -96,7 +96,7 @@ function Unavailable({ unreachable, onRetry }: { unreachable: boolean; onRetry: 
           ? "You're offline, and this page hasn't been opened on this phone before. Check your connection and try again."
           : unreachable
           ? "The server can't be reached. Check your connection and try again."
-          : "This server has no database or sign-in secret configured (DATABASE_URL, BETTER_AUTH_SECRET). See the README."}
+          : "This server has no database or sign-in secret configured (the D1 binding, BETTER_AUTH_SECRET). See the README."}
       </p>
       <button type="button" onClick={onRetry} className="mt-6 rounded-md border border-line-strong px-4 py-2 text-label font-[600]">
         Дахин оролдох / Try again

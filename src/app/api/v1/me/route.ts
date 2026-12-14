@@ -27,7 +27,7 @@ function toSessionUser(actor: Actor | null): SessionUser | null {
 export async function GET() {
   return api<MeResponse>(async () => {
     const env = serverEnv();
-    if (!env.databaseUrl || !env.authSecret) {
+    if (!env.authSecret) {
       return { configured: false, google: false, demoLogin: false, reviewBeforePublic: false, pushKey: null, user: null };
     }
     const user = await withDb(async (db) => toSessionUser(await getActor(db)));

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 // Sent with every page and API answer. No Content-Security-Policy yet: the map (web worker,
 // tiles from another origin) and the inline theme script need one written and tested with care.
@@ -14,6 +15,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // No `X-Powered-By: Next.js`: it tells scanners what to try and helps no one else.
+  poweredByHeader: false,
   // cacheComponents and partialPrefetching stay off: they hang on the Cloudflare Workers runtime
   // (every request returns 500), and FixUB gains nothing from them: its pages show live data.
   reactCompiler: true,
@@ -33,5 +36,13 @@ const nextConfig: NextConfig = {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
 };
+
+// `next dev` runs in Node, not on Workers: this gives it the bindings of wrangler.jsonc (D1 `DB`,
+// R2 `PHOTOS`) through getCloudflareContext(). With no CLOUDFLARE_ENV they are local, simulated in
+// .wrangler/state; `CLOUDFLARE_ENV=dev npm run dev` uses the dev environment (the remote fixub-dev).
+// Development only: `next build` and the deployed Worker get their bindings from Cloudflare.
+if (process.env.NODE_ENV === "development") {
+  void initOpenNextCloudflareForDev({ environment: process.env.CLOUDFLARE_ENV });
+}
 
 export default nextConfig;

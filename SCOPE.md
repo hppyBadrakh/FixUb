@@ -82,7 +82,7 @@ Rules:
 
 ## Next steps
 
-Done: a real backend (Postgres), Google sign-in, server-side role checks, account management by admins, and a consent notice before the first report.
+Done: a real backend (Cloudflare D1), Google sign-in, server-side role checks, account management by admins, and a consent notice before the first report.
 
 1. Go live: the checklist is in the README, "Going live". The pilot, partner and daily-operations documents are in `docs/`.
 2. Fix the gaps above.

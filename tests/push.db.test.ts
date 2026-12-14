@@ -5,9 +5,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { eq, like } from "drizzle-orm";
 import { notifications, pushSubscriptions, reports } from "@/db/schema";
 import { withDb } from "@/server/db";
-import { deliverPush, removeSubscription, saveSubscription } from "@/server/push";
+import { deliverPush, MAX_DEVICES, removeSubscription, saveSubscription } from "@/server/push";
 import { generateVapidKeys, type Vapid } from "@/server/web-push";
-import { hasDatabase, PERSONAS } from "./helpers/personas";
+import { PERSONAS } from "./helpers/personas";
 import { browserSide, decrypt } from "./helpers/push";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
@@ -37,7 +37,6 @@ afterEach(() => {
 
 afterAll(async () => {
   vi.unstubAllGlobals();
-  if (!hasDatabase) return;
   await withDb((db) => db.delete(pushSubscriptions).where(like(pushSubscriptions.endpoint, `https://push.example.test/${run}/%`)));
   await cleanUpReports();
 });
@@ -52,7 +51,7 @@ async function devicesOf(userId: string) {
   return withDb((db) => db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)));
 }
 
-describe.skipIf(!hasDatabase)("push messages", () => {
+describe("push messages", () => {
   it("reaches the person's device, in its language, and opens the right page", async () => {
     const reportId = await makeReport({ reporter: "citizen" });
     const [report] = await withDb((db) => db.select({ ref: reports.ref }).from(reports).where(eq(reports.id, reportId)));
@@ -116,6 +115,15 @@ describe.skipIf(!hasDatabase)("push messages", () => {
     expect((await devicesOf(PERSONAS.otherCitizen)).map((d) => d.endpoint)).toContain(phone.target.endpoint);
     await withDb((db) => removeSubscription(db, PERSONAS.otherCitizen, phone.target.endpoint));
     expect((await devicesOf(PERSONAS.otherCitizen)).map((d) => d.endpoint)).not.toContain(phone.target.endpoint);
+  });
+
+  it("keeps a person's newest devices, at most MAX_DEVICES", async () => {
+    const endpoints = Array.from({ length: MAX_DEVICES + 2 }, (_, i) => endpointOf(`device-${i}`));
+    for (const endpoint of endpoints) {
+      const device = await browserSide(endpoint);
+      await withDb((db) => saveSubscription(db, PERSONAS.roadManager, { ...device.target, lang: "mn" }));
+    }
+    expect((await devicesOf(PERSONAS.roadManager)).map((d) => d.endpoint).sort()).toEqual(endpoints.slice(2).sort());
   });
 
   it("sends nothing without VAPID keys", async () => {

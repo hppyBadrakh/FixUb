@@ -87,7 +87,7 @@ test("signed in: your own reports are readable offline, and signing out deletes 
         for (const req of await cache.keys()) {
           const url = new URL(req.url);
           urls.push(url.pathname + url.search);
-          if (url.pathname === "/api/v1/me") user = (await (await cache.match(req))!.json()).data.user;
+          if (url.pathname === "/api/v1/me") user = ((await (await cache.match(req))!.json()) as { data: { user: unknown } }).data.user;
         }
       }
       return { urls, user };

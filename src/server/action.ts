@@ -19,7 +19,7 @@ export type ActionResult<T = object> =
  *     return action(setPrioritySchema, input, async ({ db, input }) => {
  *       const admin = requireRole(await getActor(db), "admin");
  *       …rules from src/lib/domain…
- *       await db.transaction(async (tx) => { … });
+ *       await atomically(db, async (w) => { … });
  *       return {};
  *     });
  *   }

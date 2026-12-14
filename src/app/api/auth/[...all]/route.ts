@@ -8,7 +8,7 @@ async function handle(request: Request): Promise<Response> {
   try {
     return await withDb((db) => createAuth(db).handler(request));
   } catch (err) {
-    // Not configured (no DATABASE_URL / BETTER_AUTH_SECRET) or the database is unreachable.
+    // Not configured (no D1 binding / BETTER_AUTH_SECRET) or the database is unreachable.
     const { status, ...error } = toErrorBody(err);
     return Response.json({ error, message: error.message }, { status });
   }

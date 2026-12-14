@@ -6,7 +6,7 @@ import type { Role } from "@/lib/types";
 import { createAuth } from "@/server/auth";
 import { withDb } from "@/server/db";
 import { serverEnv } from "@/server/env";
-import { setRequestCookie } from "./request";
+import { inRequest } from "./request";
 
 /** Seeded users (src/lib/data/seed.ts). `null` is a visitor who isn't signed in. */
 export const PERSONAS = {
@@ -29,9 +29,6 @@ export const ROLE_PERSONA: Record<Role, Persona> = {
   admin: "admin",
 };
 export const EVERYONE: Persona[] = ["signedOut", "citizen", "roadStaff", "roadManager", "admin"];
-
-/** Without a database (and the demo login) these tests can't run; they are skipped locally. */
-export const hasDatabase = !!process.env.DATABASE_URL?.trim();
 
 const cookies = new Map<string, string>();
 
@@ -71,22 +68,12 @@ export async function cookieOf(persona: Persona): Promise<string | null> {
 
 /** Runs `fn` as if the request came from this persona's browser. */
 export async function as<T>(persona: Persona, fn: () => Promise<T>): Promise<T> {
-  setRequestCookie(await cookieOf(persona));
-  try {
-    return await fn();
-  } finally {
-    setRequestCookie(null);
-  }
+  return inRequest(await cookieOf(persona), fn);
 }
 
 /** Runs `fn` with an arbitrary Cookie header (forged or expired sessions). */
-export async function withCookie<T>(cookie: string, fn: () => Promise<T>): Promise<T> {
-  setRequestCookie(cookie);
-  try {
-    return await fn();
-  } finally {
-    setRequestCookie(null);
-  }
+export function withCookie<T>(cookie: string, fn: () => Promise<T>): Promise<T> {
+  return inRequest(cookie, fn);
 }
 
 /** Deletes the sessions these tests created. Call it in `afterAll`. */

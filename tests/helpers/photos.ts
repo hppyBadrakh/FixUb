@@ -1,11 +1,13 @@
 // Photo fixtures: an in-memory stand-in for the R2 bucket, JPEG bytes, and photos in known states.
-import { and, eq, inArray, like, notExists, sql } from "drizzle-orm";
-import { photoBlobs, rateLimitBuckets, reportImages, reports } from "@/db/schema";
+import { and, eq, like, notExists, sql } from "drizzle-orm";
+import { inList } from "@/db/sql";
+import { rateLimitBuckets, reportImages, reports } from "@/db/schema";
+import { atomically } from "@/server/atomic";
 import { withDb } from "@/server/db";
 import { attachReportPhotos, storePhoto, type PhotoBucket } from "@/server/photos";
 import { PERSONAS, type Persona } from "./personas";
 
-/** Set `bound` to false to test a deployment without the R2 binding (photos then go to Postgres). */
+/** Set `bound` to false to test a deployment without the R2 binding (photos are then refused). */
 export const r2 = { bound: true };
 
 /** What the server code gets as `env.PHOTOS` in tests (see tests/setup.ts). */
@@ -65,7 +67,7 @@ export function publicPhoto() {
   return (publicPhotoId ??= (async () => {
     const reportId = await reportWithoutPhotos();
     const photoId = await uploadedBy("citizen");
-    await withDb((db) => attachReportPhotos(db, { id: PERSONAS.citizen }, reportId, [photoId]));
+    await withDb((db) => atomically(db, (w) => attachReportPhotos(db, w, { id: PERSONAS.citizen }, reportId, [photoId])));
     return { photoId, reportId };
   })());
 }
@@ -75,10 +77,7 @@ export async function cleanUpPhotos(): Promise<void> {
   publicPhotoId = undefined;
   bucketObjects.clear();
   await withDb(async (db) => {
-    if (created.size) {
-      await db.delete(reportImages).where(inArray(reportImages.id, [...created]));
-      await db.delete(photoBlobs).where(inArray(photoBlobs.storageKey, [...created].map((id) => `photos/${id}.jpg`)));
-    }
+    await db.delete(reportImages).where(inList(reportImages.id, [...created]));
     await db.delete(rateLimitBuckets).where(like(rateLimitBuckets.key, "photo.upload:user:u-%"));
   });
   created.clear();

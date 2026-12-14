@@ -1,6 +1,6 @@
 // GET /api/v1/reports: the public list behind the map, the list view and the statistics.
 //
-//   ?bbox=west,south,east,north   only reports inside this map viewport (PostGIS)
+//   ?bbox=west,south,east,north   only reports inside this map viewport
 //   ?status=reported,resolved     only these statuses
 //   ?category=roads               only this category
 //   ?mine=1                       the signed-in user's own reports instead, hidden ones included

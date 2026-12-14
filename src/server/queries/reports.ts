@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import type { Db } from "@/db/client";
+import { inList } from "@/db/sql";
 import {
   auditEvents,
   categories,
@@ -57,9 +58,9 @@ export function isPublic(report: { visibility: string; priority: string | null }
   return report.visibility === "visible" && (!serverEnv().reviewBeforePublic || report.priority !== null);
 }
 
-/** Reports inside a map viewport (west, south, east, north), using the PostGIS index. */
+/** Reports inside a map viewport (west, south, east, north), using the (lng, lat) index. */
 export function whereInBox([west, south, east, north]: readonly [number, number, number, number]): SQL {
-  return sql`${reports.location} && ST_MakeEnvelope(${west}, ${south}, ${east}, ${north}, 4326)`;
+  return sql`${reports.lng} BETWEEN ${west} AND ${east} AND ${reports.lat} BETWEEN ${south} AND ${north}`;
 }
 
 export function whereCategory(slug: string): SQL {
@@ -72,7 +73,7 @@ export function whereCategory(slug: string): SQL {
  * function decides how much of each one is shown.
  */
 export async function loadReports(
-  db: Db | Tx,
+  db: Db,
   viewer: Actor | null,
   where: SQL | undefined,
   { orderBy = [desc(reports.createdAt), desc(reports.id)], limit = MAX_REPORTS }: { orderBy?: SQL[]; limit?: number } = {},
@@ -89,7 +90,8 @@ export async function loadReports(
       prioritySetByName: users.name,
       description: reports.description,
       descriptionEn: reports.descriptionEn,
-      location: reports.location,
+      lng: reports.lng,
+      lat: reports.lat,
       accuracyM: reports.locationAccuracyM,
       addressHint: reports.addressHint,
       addressHintEn: reports.addressHintEn,
@@ -124,24 +126,24 @@ export async function loadReports(
   const [orgs, units, events, images, assignments, myConfirmations, flags] = await Promise.all([
     db.select({ id: organizations.id, slug: organizations.slug, nameMn: organizations.nameMn, nameEn: organizations.nameEn }).from(organizations),
     db.select({ id: organizationUnits.id, slug: organizationUnits.slug }).from(organizationUnits),
-    db.select().from(reportStatusEvents).where(inArray(reportStatusEvents.reportId, ids)).orderBy(asc(reportStatusEvents.id)),
+    db.select().from(reportStatusEvents).where(inList(reportStatusEvents.reportId, ids)).orderBy(asc(reportStatusEvents.id)),
     db
       .select({ id: reportImages.id, reportId: reportImages.reportId, statusEventId: reportImages.statusEventId })
       .from(reportImages)
-      .where(inArray(reportImages.reportId, ids))
+      .where(inList(reportImages.reportId, ids))
       .orderBy(asc(reportImages.position)),
     db
       .select({ id: auditEvents.id, targetId: auditEvents.targetId, metadata: auditEvents.metadata, createdAt: auditEvents.createdAt })
       .from(auditEvents)
-      .where(and(eq(auditEvents.action, "report.assign"), eq(auditEvents.targetType, "report"), inArray(auditEvents.targetId, ids)))
+      .where(and(eq(auditEvents.action, "report.assign"), eq(auditEvents.targetType, "report"), inList(auditEvents.targetId, ids)))
       .orderBy(asc(auditEvents.id)),
     viewer
       ? db
           .select({ reportId: reportConfirmations.reportId })
           .from(reportConfirmations)
-          .where(and(eq(reportConfirmations.userId, viewer.id), inArray(reportConfirmations.reportId, ids)))
+          .where(and(eq(reportConfirmations.userId, viewer.id), inList(reportConfirmations.reportId, ids)))
       : none,
-    isAdmin ? db.select().from(moderationFlags).where(inArray(moderationFlags.reportId, ids)).orderBy(asc(moderationFlags.createdAt)) : none,
+    isAdmin ? db.select().from(moderationFlags).where(inList(moderationFlags.reportId, ids)).orderBy(asc(moderationFlags.createdAt)) : none,
   ]);
 
   // Verdicts belong to the latest resolution of a report that is resolved right now.
@@ -150,7 +152,7 @@ export async function loadReports(
   const resolved = new Set(rows.filter((r) => r.status === "resolved").map((r) => r.id));
   const resolutionIds = [...resolutionOf].filter(([reportId]) => resolved.has(reportId)).map(([, eventId]) => eventId);
   const feedback = resolutionIds.length
-    ? await db.select().from(resolutionFeedback).where(inArray(resolutionFeedback.resolutionEventId, resolutionIds))
+    ? await db.select().from(resolutionFeedback).where(inList(resolutionFeedback.resolutionEventId, resolutionIds))
     : [];
 
   const orgById = new Map(orgs.map((o) => [o.id, o]));
@@ -224,8 +226,8 @@ export async function loadReports(
       addressHint: r.addressHint ?? "",
       addressHintEn: r.addressHintEn ?? undefined,
       district: r.district,
-      lng: r.location.x,
-      lat: r.location.y,
+      lng: r.lng,
+      lat: r.lat,
       accuracyM: r.accuracyM ?? undefined,
       status: r.status,
       closureReason: r.closureReason ?? undefined,
@@ -266,7 +268,7 @@ export async function loadReports(
  * its reporter, admins and the staff of the organization it is assigned to. Otherwise null,
  * and the caller answers `not_found`.
  */
-export async function loadReport(db: Db | Tx, viewer: Actor | null, id: string): Promise<Report | null> {
+export async function loadReport(db: Db, viewer: Actor | null, id: string): Promise<Report | null> {
   if (!UUID.test(id)) return null;
   const [row] = await db
     .select({ visibility: reports.visibility, priority: reports.priority, reporterId: reports.reporterId, organizationId: reports.assignedOrganizationId })

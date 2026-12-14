@@ -1,8 +1,8 @@
 "use server";
 
 // What a resident does: file a report, say "me too", say whether a fix worked, flag a report.
-import { and, count, desc, eq, sql } from "drizzle-orm";
-import type { Db, Tx } from "@/db/client";
+import { and, count, desc, eq, ne, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
 import {
   auditEvents,
   categories,
@@ -17,21 +17,26 @@ import { makeRef } from "@/lib/domain/rules";
 import { LIMITS, OPEN_STATUSES } from "@/lib/meta";
 import { action } from "@/server/action";
 import { getActor, requireActor } from "@/server/actor";
-import { AppError, PG, pgErrorCode } from "@/server/errors";
+import { atomically } from "@/server/atomic";
+import { AppError, constraintKind } from "@/server/errors";
 import { adminIds, notify, staffOf } from "@/server/notifications";
 import { attachReportPhotos } from "@/server/photos";
 import { isPublic } from "@/server/queries/reports";
 import { rateLimit } from "@/server/rate-limit";
-import { lockReport, requestUuid } from "@/server/report-rules";
+import { expectUnchanged, nextReportSeq, readReport, requestUuid } from "@/server/report-rules";
 import { createReportSchema, flagSchema, meTooSchema, verdictSchema } from "@/server/schemas";
 
-const findByRequest = async (db: Db | Tx, reporterId: string, requestId: string) =>
+const findByRequest = async (db: Db, reporterId: string, requestId: string) =>
   (
     await db
       .select({ id: reports.id, ref: reports.ref })
       .from(reports)
       .where(and(eq(reports.reporterId, reporterId), eq(reports.clientRequestId, requestId)))
   )[0];
+
+/** Whether this person said "me too" on this report, as SQL for a guard. */
+const confirmedBy = (reportId: string, userId: string) =>
+  sql`EXISTS (SELECT 1 FROM ${reportConfirmations} WHERE ${reportConfirmations.reportId} = ${reportId} AND ${reportConfirmations.userId} = ${userId})`;
 
 /**
  * Files a report. The priority is never set here: it waits for an admin's review. Sending the
@@ -55,35 +60,36 @@ export async function createReport(input: unknown) {
       .where(and(eq(categories.slug, input.category), eq(subcategories.slug, input.subcategory)));
     if (!sub) throw new AppError("invalid_category");
 
+    // The number is taken first, like Postgres' nextval(): a report refused below leaves a gap
+    // in the references, never a reference used twice.
+    const report = { id: crypto.randomUUID(), ref: makeRef(await nextReportSeq(db), Date.now()) };
     try {
-      const report = await db.transaction(async (tx) => {
-        const [{ seq }] = await tx
-          .select({ seq: sql<string>`nextval('report_ref_seq')`.mapWith(Number) })
-          .from(sql`(select 1) as one`);
-        const [created] = await tx
-          .insert(reports)
-          .values({
-            ref: makeRef(seq, Date.now()),
+      await atomically(db, async (w) => {
+        w.add(
+          db.insert(reports).values({
+            id: report.id,
+            ref: report.ref,
             reporterId: actor.id,
             clientRequestId: requestId,
             categoryId: sub.categoryId,
             subcategoryId: sub.id,
             description: input.description,
-            location: { x: input.lng, y: input.lat },
+            lng: input.lng,
+            lat: input.lat,
             locationAccuracyM: input.accuracyM ?? null,
             addressHint: input.addressHint,
             district: input.district,
-          })
-          .returning({ id: reports.id, ref: reports.ref });
+          }),
+        );
         // The first line of the public timeline. It says "Citizen", never who.
-        await tx.insert(reportStatusEvents).values({ reportId: created.id, fromStatus: null, toStatus: "reported", actorId: actor.id, actorKind: "citizen" });
-        await attachReportPhotos(tx, actor, created.id, input.photoIds);
-        return created;
+        w.add(db.insert(reportStatusEvents).values({ reportId: report.id, fromStatus: null, toStatus: "reported", actorId: actor.id, actorKind: "citizen" }));
+        await attachReportPhotos(db, w, actor, report.id, input.photoIds);
       });
       return { report };
     } catch (err) {
-      // The same form submitted twice at the same moment: the second insert loses, and gets the first one's report.
-      if (pgErrorCode(err) === PG.uniqueViolation) {
+      // The same form submitted twice at the same moment: the second one loses, on the UNIQUE
+      // request key or on the photos the first one just took, and gets the first one's report.
+      if (constraintKind(err) === "unique" || (err instanceof AppError && err.code === "invalid_input")) {
         const winner = await findByRequest(db, actor.id, requestId);
         if (winner) return { report: winner };
       }
@@ -97,23 +103,27 @@ export async function toggleMeToo(input: unknown) {
   return action(meTooSchema, input, async ({ db, input }) => {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.me_too");
-    return db.transaction(async (tx) => {
-      const report = await lockReport(tx, input.reportId);
+    return atomically(db, async (w) => {
+      const report = await readReport(db, input.reportId);
       if (!isPublic(report)) throw new AppError("not_found");
       if (report.reporterId === actor.id) throw new AppError("own_report");
 
       const mine = and(eq(reportConfirmations.reportId, report.id), eq(reportConfirmations.userId, actor.id));
-      const removed = await tx.delete(reportConfirmations).where(mine).returning({ reportId: reportConfirmations.reportId });
-      if (removed.length === 0) {
-        if (!OPEN_STATUSES.includes(report.status)) throw new AppError("not_open");
-        await tx.insert(reportConfirmations).values({ reportId: report.id, userId: actor.id });
-      }
-      // The count on the report changes in the same transaction as the row it counts.
-      await tx
-        .update(reports)
-        .set({ confirmationCount: sql`${reports.confirmationCount} + ${removed.length ? -1 : 1}` })
-        .where(eq(reports.id, report.id));
-      return { confirmed: removed.length === 0 };
+      const [already] = await db.select({ userId: reportConfirmations.userId }).from(reportConfirmations).where(mine);
+      if (!already && !OPEN_STATUSES.includes(report.status)) throw new AppError("not_open");
+
+      expectUnchanged(db, w, report);
+      // A double tap: the second toggle waits for the first and undoes it, as with a row lock.
+      w.expect(already ? confirmedBy(report.id, actor.id) : sql`NOT ${confirmedBy(report.id, actor.id)}`);
+      w.add(already ? db.delete(reportConfirmations).where(mine) : db.insert(reportConfirmations).values({ reportId: report.id, userId: actor.id }));
+      // The count on the report is counted again in the same batch as the row it counts.
+      w.add(
+        db
+          .update(reports)
+          .set({ confirmationCount: sql`(SELECT count(*) FROM ${reportConfirmations} WHERE ${reportConfirmations.reportId} = ${report.id})` })
+          .where(eq(reports.id, report.id)),
+      );
+      return { confirmed: !already };
     });
   });
 }
@@ -128,12 +138,13 @@ export async function setVerdict(input: unknown) {
   return action(verdictSchema, input, async ({ db, input }) => {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.verdict");
-    return db.transaction(async (tx) => {
-      const report = await lockReport(tx, input.reportId);
+    return atomically(db, async (w) => {
+      const report = await readReport(db, input.reportId);
       if (!isPublic(report) && report.reporterId !== actor.id) throw new AppError("not_found");
       if (report.status !== "resolved") throw new AppError("not_resolved");
-      if (report.reporterId !== actor.id) {
-        const [confirmed] = await tx
+      const isReporter = report.reporterId === actor.id;
+      if (!isReporter) {
+        const [confirmed] = await db
           .select({ userId: reportConfirmations.userId })
           .from(reportConfirmations)
           .where(and(eq(reportConfirmations.reportId, report.id), eq(reportConfirmations.userId, actor.id)));
@@ -141,7 +152,8 @@ export async function setVerdict(input: unknown) {
       }
 
       // Answers belong to the latest resolution: resolving again starts a fresh round.
-      const [resolution] = await tx
+      const latestResolution = sql`(SELECT max(${reportStatusEvents.id}) FROM ${reportStatusEvents} WHERE ${reportStatusEvents.reportId} = ${report.id} AND ${reportStatusEvents.toStatus} = 'resolved')`;
+      const [resolution] = await db
         .select({ id: reportStatusEvents.id })
         .from(reportStatusEvents)
         .where(and(eq(reportStatusEvents.reportId, report.id), eq(reportStatusEvents.toStatus, "resolved")))
@@ -149,40 +161,43 @@ export async function setVerdict(input: unknown) {
         .limit(1);
       if (!resolution) throw new AppError("not_resolved");
 
+      // Everyone else's answers; with the caller's new one they decide whether it is disputed.
+      const othersAnswers = and(eq(resolutionFeedback.resolutionEventId, resolution.id), ne(resolutionFeedback.userId, actor.id));
+      const answers = await db
+        .select({ verdict: resolutionFeedback.verdict, n: count() })
+        .from(resolutionFeedback)
+        .where(othersAnswers)
+        .groupBy(resolutionFeedback.verdict);
+      const others = (verdict: "fixed" | "not_fixed") => answers.find((a) => a.verdict === verdict)?.n ?? 0;
+      const othersSay = (verdict: "fixed" | "not_fixed") =>
+        sql`(SELECT count(*) FROM ${resolutionFeedback} WHERE ${othersAnswers} AND ${resolutionFeedback.verdict} = ${verdict}) = ${others(verdict)}`;
+
+      expectUnchanged(db, w, report);
+      if (!isReporter) w.expect(confirmedBy(report.id, actor.id));
+      w.expect(sql`${latestResolution} = ${resolution.id}`);
+      w.expect(othersSay("fixed"));
+      w.expect(othersSay("not_fixed"));
+
+      const mine = and(eq(resolutionFeedback.resolutionEventId, resolution.id), eq(resolutionFeedback.userId, actor.id));
       if (input.verdict === null) {
-        await tx
-          .delete(resolutionFeedback)
-          .where(and(eq(resolutionFeedback.resolutionEventId, resolution.id), eq(resolutionFeedback.userId, actor.id)));
+        w.add(db.delete(resolutionFeedback).where(mine));
       } else {
-        await tx
-          .insert(resolutionFeedback)
-          .values({ resolutionEventId: resolution.id, userId: actor.id, verdict: input.verdict })
-          .onConflictDoUpdate({
-            target: [resolutionFeedback.resolutionEventId, resolutionFeedback.userId],
-            set: { verdict: input.verdict },
-          });
+        w.add(
+          db
+            .insert(resolutionFeedback)
+            .values({ resolutionEventId: resolution.id, userId: actor.id, verdict: input.verdict })
+            .onConflictDoUpdate({ target: [resolutionFeedback.resolutionEventId, resolutionFeedback.userId], set: { verdict: input.verdict } }),
+        );
       }
 
       // More "still broken" than "fixed": tell the people who can act, once per resolution.
-      if (!report.disputedAt) {
-        const answers = await tx
-          .select({ verdict: resolutionFeedback.verdict, n: count() })
-          .from(resolutionFeedback)
-          .where(eq(resolutionFeedback.resolutionEventId, resolution.id))
-          .groupBy(resolutionFeedback.verdict);
-        const of = (verdict: "fixed" | "not_fixed") => answers.find((a) => a.verdict === verdict)?.n ?? 0;
-        if (of("not_fixed") > of("fixed")) {
-          await tx.update(reports).set({ disputedAt: new Date() }).where(eq(reports.id, report.id));
-          await tx.insert(auditEvents).values({
-            actorId: null,
-            action: "report.disputed",
-            targetType: "report",
-            targetId: report.id,
-            metadata: { fixed: of("fixed"), notFixed: of("not_fixed") },
-          });
-          const managers = await staffOf(tx, report.organizationId, "managers");
-          await notify(tx, [...managers, ...(await adminIds(tx))], "report.disputed", report.id, {}, actor.id);
-        }
+      const fixed = others("fixed") + (input.verdict === "fixed" ? 1 : 0);
+      const notFixed = others("not_fixed") + (input.verdict === "not_fixed" ? 1 : 0);
+      if (!report.disputedAt && notFixed > fixed) {
+        w.add(db.update(reports).set({ disputedAt: new Date() }).where(eq(reports.id, report.id)));
+        w.add(db.insert(auditEvents).values({ actorId: null, action: "report.disputed", targetType: "report", targetId: report.id, metadata: { fixed, notFixed } }));
+        const managers = await staffOf(db, report.organizationId, "managers");
+        notify(db, w, [...managers, ...(await adminIds(db))], "report.disputed", report.id, {}, actor.id);
       }
       return {};
     });
@@ -197,29 +212,33 @@ export async function flagReport(input: unknown) {
   return action(flagSchema, input, async ({ db, input }) => {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.flag");
-    return db.transaction(async (tx) => {
-      const report = await lockReport(tx, input.reportId);
-      // A hidden report can't be flagged by people who can't see it.
-      if (!isPublic(report) && actor.role !== "admin" && report.reporterId !== actor.id) throw new AppError("not_found");
+    try {
+      return await atomically(db, async (w) => {
+        const report = await readReport(db, input.reportId);
+        // A hidden report can't be flagged by people who can't see it.
+        if (!isPublic(report) && actor.role !== "admin" && report.reporterId !== actor.id) throw new AppError("not_found");
 
-      const [already] = await tx
-        .select({ id: moderationFlags.id })
-        .from(moderationFlags)
-        .where(and(eq(moderationFlags.reportId, report.id), eq(moderationFlags.flaggerId, actor.id)));
-      if (already) throw new AppError("already_flagged");
-      await tx.insert(moderationFlags).values({ reportId: report.id, flaggerId: actor.id, reason: input.reason, details: input.details || null });
+        const openFlags = and(eq(moderationFlags.reportId, report.id), eq(moderationFlags.status, "open"));
+        const [{ open }] = await db.select({ open: count() }).from(moderationFlags).where(openFlags);
+        // This flag is open too.
+        const autoHidden = report.visibility === "visible" && open + 1 >= LIMITS.autoHideFlags;
 
-      const [{ open }] = await tx
-        .select({ open: count() })
-        .from(moderationFlags)
-        .where(and(eq(moderationFlags.reportId, report.id), eq(moderationFlags.status, "open")));
-      const autoHidden = report.visibility === "visible" && open >= LIMITS.autoHideFlags;
-      if (autoHidden) {
-        await tx.update(reports).set({ visibility: "hidden", updatedAt: new Date() }).where(eq(reports.id, report.id));
-        await tx.insert(auditEvents).values({ actorId: null, action: "report.hide", targetType: "report", targetId: report.id, metadata: { automatic: true, openFlags: open } });
-        await notify(tx, [report.reporterId], "report.hidden", report.id, { automatic: true }, actor.id);
-      }
-      return { autoHidden };
-    });
+        expectUnchanged(db, w, report);
+        w.expect(sql`(SELECT count(*) FROM ${moderationFlags} WHERE ${openFlags}) = ${open}`);
+        // A second flag from the same person breaks the UNIQUE (report, flagger): already_flagged.
+        w.add(db.insert(moderationFlags).values({ reportId: report.id, flaggerId: actor.id, reason: input.reason, details: input.details || null }));
+        if (autoHidden) {
+          w.add(db.update(reports).set({ visibility: "hidden", updatedAt: new Date() }).where(eq(reports.id, report.id)));
+          w.add(
+            db.insert(auditEvents).values({ actorId: null, action: "report.hide", targetType: "report", targetId: report.id, metadata: { automatic: true, openFlags: open + 1 } }),
+          );
+          notify(db, w, [report.reporterId], "report.hidden", report.id, { automatic: true }, actor.id);
+        }
+        return { autoHidden };
+      });
+    } catch (err) {
+      if (constraintKind(err) === "unique") throw new AppError("already_flagged");
+      throw err;
+    }
   });
 }

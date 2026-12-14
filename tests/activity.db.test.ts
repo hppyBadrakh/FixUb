@@ -1,6 +1,8 @@
 // The activity feed read from the database (src/server/queries/activity.ts): what each action
 // adds, who sees which events, and that nobody is identified.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { auditEvents } from "@/db/schema";
+import { withDb } from "@/server/db";
 import { GET as adminActivity } from "@/app/api/v1/admin/activity/route";
 import { GET as staffActivity } from "@/app/api/v1/staff/activity/route";
 import type { ActivityEvent } from "@/lib/types";
@@ -8,7 +10,7 @@ import type { ActionResult } from "@/server/action";
 import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { flagReport, toggleMeToo } from "@/server/actions/reports-citizen";
-import { as, hasDatabase, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpReports, makeReport } from "./helpers/reports";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -24,7 +26,7 @@ function ok<T extends object>(result: ActionResult<T>): T {
   return result as T & { ok: true };
 }
 
-describe.skipIf(!hasDatabase)("activity feed from the database", () => {
+describe("activity feed from the database", () => {
   let road: string;
   let light: string;
 
@@ -84,5 +86,16 @@ describe.skipIf(!hasDatabase)("activity feed from the database", () => {
 
   it("returns at most `limit` events", async () => {
     expect(await feed("admin", adminActivity, "?limit=3")).toHaveLength(3);
+  });
+});
+
+describe("activity feed reads audit events", () => {
+  afterAll(cleanUpReports);
+
+  it("joins an audit event to its report by id, with no cast", async () => {
+    const id = await makeReport();
+    await withDb((db) => db.insert(auditEvents).values({ action: "report.priority", targetType: "report", targetId: id, metadata: { priority: "high" } }));
+    const events = await feed("admin", adminActivity);
+    expect(events.filter((e) => e.reportId === id).map((e) => e.type).sort()).toEqual(["created", "prioritized"]);
   });
 });
