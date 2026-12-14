@@ -106,7 +106,6 @@ export function BottomSheet({
       <button
         type="button"
         aria-expanded={snap > 0}
-        aria-label={expandLabel}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -119,7 +118,10 @@ export function BottomSheet({
         className="flex w-full shrink-0 flex-col items-center justify-start gap-2 px-4 pt-2.5 text-left"
       >
         <span aria-hidden className="h-1 w-10 rounded-full bg-line-strong" />
+        {/* The button's name is what it shows, then what it does: a voice-control user says the
+            words they see ("3 reports") and a screen reader adds "Expand the list". */}
         <span className="w-full text-small text-ink-subtle">{header}</span>
+        <span className="sr-only">{expandLabel}</span>
       </button>
       <div ref={body} inert={snap === 0} className={cn("min-h-0 flex-1 border-t border-line", snap === 0 ? "overflow-hidden" : "overflow-y-auto overscroll-contain")}>
         {children}

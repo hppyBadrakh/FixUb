@@ -16,15 +16,22 @@ import { useNow, useStore } from "@/lib/store";
 import type { CategorySlug, Lang, LngLat, Report, ReportStatus } from "@/lib/types";
 import { MapClusterView, MapLegend, MapMarkerView } from "./map-marker";
 import { CategoryTag, PriorityBadge, StatusBadge } from "./status";
+import { MAP_STYLE_URL } from "@/lib/map-style";
 
-// The map style (a MapLibre style JSON URL). The default is OpenFreeMap's public server: real
-// OpenStreetMap streets and no API key, but also no service guarantee. For real traffic set
-// NEXT_PUBLIC_MAP_STYLE_URL at build time to a provider you have an agreement with.
-const STYLE_URL = process.env.NEXT_PUBLIC_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/positron";
+// The map style: see src/lib/map-style.ts.
+const STYLE_URL = MAP_STYLE_URL;
 const MAX_BOUNDS: [[number, number], [number, number]] = [
   [106.45, 47.72],
   [107.4, 48.12],
 ];
+
+/** Resolves when the browser has nothing more urgent to do (at most 2 s later). */
+function whenIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => resolve(), { timeout: 2000 });
+    else setTimeout(resolve, 50); // Safari has no requestIdleCallback
+  });
+}
 
 type ItemData =
   | { key: string; kind: "point"; id: string; status: ReportStatus; category: CategorySlug }
@@ -191,6 +198,12 @@ export function ReportMap({
     (async () => {
       // In the browser this is MapLibre GL; see src/lib/map-library.ts. It is a separate download
       // (about 1 MB), which fails with no connection: say so at once instead of after the timeout.
+      //
+      // MapLibre is the heaviest work on the page: evaluating it and building the map are long
+      // tasks (seconds on a slow phone). Each waits until the browser is idle, so the page's own
+      // content is drawn and answers taps first.
+      await whenIdle();
+      if (cancelled) return;
       let ml: typeof import("maplibre-gl");
       try {
         ml = (await import("@/lib/map-library")) as unknown as typeof import("maplibre-gl");
@@ -198,6 +211,7 @@ export function ReportMap({
         if (!cancelled) setPhase("error");
         return;
       }
+      await whenIdle();
       if (cancelled || !container.current) return;
       // Served from /public by scripts/copy-maplibre-worker.mjs; the bundler doesn't emit it.
       ml.setWorkerUrl(new URL("/vendor/maplibre-gl-worker.mjs", window.location.href).href);
