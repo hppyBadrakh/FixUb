@@ -1,5 +1,4 @@
 // GET /api/health: what the uptime monitor reads.
-import * as cloudflare from "@opennextjs/cloudflare";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET as health } from "@/app/api/health/route";
 
