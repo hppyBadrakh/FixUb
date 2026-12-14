@@ -1,7 +1,7 @@
 import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
-export default {
+const config = {
   ...defineCloudflareConfig({
     // Pages that Next.js prerenders at build time (/, /login, /statistics, the console shells…)
     // are served from the build's own copy instead of being rendered again on every request. Their
@@ -15,3 +15,5 @@ export default {
   // `npm run build` runs OpenNext, so OpenNext must call Next.js directly to avoid a loop.
   buildCommand: "npm run build:next",
 };
+
+export default config;

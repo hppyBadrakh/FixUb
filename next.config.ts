@@ -1,9 +1,17 @@
 import type { NextConfig } from "next";
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
+import { contentSecurityPolicy, REPORTING_ENDPOINTS } from "./src/lib/csp";
+import { MAP_ORIGIN } from "./src/lib/map-style";
 
-// Sent with every page and API answer. No Content-Security-Policy yet: the map (web worker,
-// tiles from another origin) and the inline theme script need one written and tested with care.
+// Sent with every page and API answer.
 const securityHeaders = [
+  // Which origins pages may load from: our own, the map's tile server and Cloudflare's analytics
+  // (src/lib/csp.ts). Anything it blocks is reported to /api/csp-report.
+  {
+    key: "Content-Security-Policy",
+    value: contentSecurityPolicy({ dev: process.env.NODE_ENV === "development", mapOrigin: MAP_ORIGIN }),
+  },
+  { key: "Reporting-Endpoints", value: REPORTING_ENDPOINTS },
   // Browsers must not guess a file's type (an upload served as a script, for example).
   { key: "X-Content-Type-Options", value: "nosniff" },
   // The site can't be put inside a frame on another site (clickjacking).

@@ -470,6 +470,8 @@ Allowed status moves are in `src/lib/domain/lifecycle.ts`. Staff opening another
 src/app/                     routes: (public) site, /admin console, /staff console
 src/app/api/auth/            Better Auth endpoints (sign-in, callback, sign-out)
 src/app/api/v1/              read endpoints (GET), one folder per resource; photos/ also takes uploads
+src/app/api/health/          uptime check; client-error/ and csp-report/ write browser reports to the logs
+src/app/error.tsx            error and 404 pages (also global-error.tsx, not-found.tsx)
 src/server/                  server-only code: db, auth, actor + permissions, errors, api/action wrappers
 src/server/actions/          server actions (writes)
 src/server/queries/          SQL for the read endpoints
@@ -556,7 +558,14 @@ What keeps the site running, what it costs, and what to do before real traffic.
   guard, or after that block is lifted.
 - **Errors, logs and traces**: Cloudflare dashboard → Workers → fixub → Observability. Server errors are
   logged with a `[server]` prefix. Traces (on in `wrangler.jsonc`) split a slow request into its D1
-  queries, R2 reads and outside fetches. There is no error-tracking service or paging yet.
+  queries, R2 reads and outside fetches.
+- **Errors in visitors' browsers** are logged there too, as `[client]` lines: errors nothing
+  caught (`src/instrumentation-client.ts`) and pages that failed to draw (`src/app/error.tsx`,
+  `global-error.tsx`), at most 5 a page, sent to `POST /api/client-error`. A server error shows
+  in the browser only as a `digest`, which matches the server's own log line. Things the
+  Content-Security-Policy blocked are logged as `[csp]` lines (`POST /api/csp-report`). Filter the
+  logs by these prefixes. There is no outside error-tracking service or paging: nobody is woken
+  up, someone has to look.
 
 ### Backups
 
@@ -612,7 +621,15 @@ This is not set up: it needs the two dashboards.
 
 - Every answer carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`,
   `Permissions-Policy` (camera and location for our own pages only) and HSTS (`next.config.ts`),
-  and no `X-Powered-By`. There is no Content-Security-Policy yet.
+  and no `X-Powered-By`.
+- **Content-Security-Policy** (`src/lib/csp.ts`, sent from `next.config.ts`): scripts only from
+  the site itself (and Cloudflare's analytics), data only from the site, the map's tile server
+  and the analytics, no plugins, no `<base>`, forms only to the site, and no framing. It allows
+  inline scripts: a nonce would make every page render on each visit and lose the prerendered
+  copies (`open-next.config.ts`). A map provider set with `NEXT_PUBLIC_MAP_STYLE_URL` is allowed
+  automatically, but only its own origin: one whose tiles or fonts come from another host needs
+  that host added to `connect-src`. `e2e/pwa/csp.spec.ts` opens every kind of page and fails on
+  anything blocked; violations on the live site are logged as `[csp]`.
 - `/robots.txt` keeps crawlers out of the consoles, the API and personal pages, and points to
   `/sitemap.xml` (the public pages). Both take the site's address from `BETTER_AUTH_URL`.
 - Permissions are checked on the server for every action and endpoint, and the permission
