@@ -4,7 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowRight, Layers, LocateFixed, MapPin, WifiOff, X } from "lucide-react";
+import { ArrowRight, Layers, LocateFixed, Map as MapIcon, MapPin, WifiOff, X } from "lucide-react";
 import type { ExpressionSpecification, GeoJSONSource, Map as MlMap, Marker as MlMarker } from "maplibre-gl";
 import { cn } from "@/lib/cn";
 import { inServiceArea } from "@/lib/domain/geo";
@@ -87,6 +87,7 @@ export function ReportMap({
   schematicLabel,
   detailHref,
   compact = false,
+  loadOn = "idle",
 }: {
   reports?: Report[];
   selectedId?: string | null;
@@ -106,6 +107,13 @@ export function ReportMap({
   detailHref?: (id: string) => string;
   /** Phone-first panel: title, place, status and one Open action. */
   compact?: boolean;
+  /**
+   * When to load MapLibre (about 1 MB, and seconds of work on a slow phone). "idle": as soon as
+   * the page has been drawn. "interaction": only once the visitor touches, clicks, types, scrolls
+   * or moves the mouse; until then the map area offers a "Show the map" button. The home page uses
+   * "interaction", so the map's work never delays the page or a first tap on it.
+   */
+  loadOn?: "idle" | "interaction";
 }) {
   const { lang, t, pick: pickBi } = useT();
   const { catalog } = useStore();
@@ -130,6 +138,8 @@ export function ReportMap({
   const pendingAccuracy = useRef<number | undefined>(undefined);
   const [items, setItems] = useState<Item[]>([]);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  // A selected report (?sel= on the home page) is shown on the map, so the map is needed at once.
+  const [armed, setArmed] = useState(() => loadOn === "idle" || !!currentId);
   const [legendOpen, setLegendOpen] = useState(false);
   const [locating, setLocating] = useState(false);
 
@@ -186,8 +196,23 @@ export function ReportMap({
     }
   }, []);
 
-  // Create the map once.
+  // loadOn "interaction": the visitor's first touch, click, key, wheel or mouse movement loads the map.
   useEffect(() => {
+    if (armed) return;
+    const arm = (e: Event) => {
+      if (e.type === "pointermove" && (e as PointerEvent).pointerType !== "mouse") return;
+      setArmed(true);
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+    for (const type of events) window.addEventListener(type, arm, { passive: true, capture: true });
+    return () => {
+      for (const type of events) window.removeEventListener(type, arm, { capture: true });
+    };
+  }, [armed]);
+
+  // Create the map once, when it is wanted (see loadOn).
+  useEffect(() => {
+    if (!armed) return;
     let cancelled = false;
     let map: MlMap | null = null;
     const markerSet = markers.current;
@@ -276,9 +301,9 @@ export function ReportMap({
       map?.remove();
       mapRef.current = null;
     };
-    // The map is created once; later prop changes are applied by the effects below.
+    // The map is created once (armed only ever turns true); later prop changes are applied by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [armed]);
 
   // Data changes.
   useEffect(() => {
@@ -420,7 +445,20 @@ export function ReportMap({
         </div>
       )}
 
-      {phase === "loading" && <div className="absolute inset-0 fx-skeleton" aria-hidden />}
+      {phase === "loading" && armed && <div className="absolute inset-0 fx-skeleton" aria-hidden />}
+      {!armed && (
+        // Above the phone's list sheet (--sheet), so the button sits in the part of the map you see.
+        <div className="absolute inset-x-0 top-0 bottom-[var(--sheet,0px)] grid place-items-center bg-surface-sunken p-6">
+          <button
+            type="button"
+            onClick={() => setArmed(true)}
+            className="inline-flex min-h-12 items-center gap-2 rounded-full border border-line bg-surface px-5 text-label font-[600] text-ink shadow-sm hover:bg-surface-overlay"
+          >
+            <MapIcon aria-hidden className="size-5 text-brand" strokeWidth={1.75} />
+            {t("Газрын зураг харах", "Show the map")}
+          </button>
+        </div>
+      )}
       {phase === "error" && (
         <div className="absolute inset-0 grid place-items-center bg-surface-sunken p-6 text-center">
           <div>
@@ -435,7 +473,7 @@ export function ReportMap({
         </div>
       )}
 
-      {mode !== "static" && (
+      {mode !== "static" && armed && (
         <button
           type="button"
           onClick={locate}

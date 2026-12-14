@@ -310,6 +310,11 @@ the prerendered pages into the Worker's static assets (`opennextjs-cloudflare po
   on every page. Change that list when the store's first requests change, or the browser loads
   them twice. `fetchApi` sends no extra headers for the same reason. On a browser's very first
   visit they are still loaded twice, once: the service worker takes over the page halfway through.
+- **The home page's map loads when the visitor first touches the page.** MapLibre is about 1 MB
+  and kept a phone busy for over a second, so the home page shows a "Show the map" button and
+  loads the map on the first tap, scroll, key press or mouse movement
+  (`<ReportMap loadOn="interaction">`). A link to a report on the map (`?sel=`) loads it at once.
+  The other maps still load as soon as the browser is idle.
 - The Worker is about 2.2 MB compressed; the free plan allows 3 MB. Check
   `npx wrangler deploy --dry-run` before adding a large library.
 
