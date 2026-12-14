@@ -12,6 +12,9 @@ test("a visitor sees the public map page", async ({ page }) => {
   const res = await page.goto("/");
   expect(res?.status()).toBe(200);
   await expect(page.locator("main")).toBeVisible();
+  // The home page loads the map on the visitor's first interaction (ReportMap loadOn), not before.
+  await expect(page.locator(".maplibregl-map")).toHaveCount(0);
+  await page.getByRole("button", { name: "Газрын зураг харах" }).click();
   // The map library is loaded in the browser only (src/lib/map-library.ts): it must still arrive.
   await expect(page.locator(".maplibregl-map").first()).toBeVisible();
   expect(errors).toEqual([]);

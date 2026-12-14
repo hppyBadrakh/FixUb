@@ -171,6 +171,8 @@ export function HomeExplorer() {
       legendStatuses={statuses}
       onLocateError={(m) => toast({ tone: "info", title: m })}
       compact
+      // The map's work waits for the visitor's first touch: see ReportMap's loadOn.
+      loadOn="interaction"
     />
   );
   const countLine = (
