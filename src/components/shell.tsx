@@ -562,7 +562,7 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
         <div className="flex-1">{nav}</div>
         {footer}
       </aside>
-      <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-surface px-4 lg:hidden">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-surface px-4 lg:hidden">
         <Link href={area === "admin" ? "/admin" : "/staff"}>
           <Wordmark />
         </Link>
@@ -573,7 +573,7 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
           <NotificationBell />
           <IconButton icon={Menu} label={t("Цэс", "Menu")} aria-expanded={menu} aria-haspopup="dialog" onClick={() => setMenu(true)} />
         </span>
-      </div>
+      </header>
       <Sheet open={menu} title={t("Цэс", "Menu")} onClose={close} footer={user ? phoneMenuFooter : undefined}>
         {phoneMenu}
       </Sheet>
