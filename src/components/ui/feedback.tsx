@@ -105,8 +105,10 @@ export function Skeleton({ className }: { className?: string }) {
 }
 
 export function PageSkeleton() {
+  const { t } = useT();
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 py-8 md:px-6" aria-busy="true">
+    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 py-8 md:px-6" aria-busy="true" role="status">
+      <span className="sr-only">{t("Ачаалж байна…", "Loading…")}</span>
       <Skeleton className="h-9 w-64" />
       <Skeleton className="h-5 w-96 max-w-full" />
       <div className="grid gap-4 sm:grid-cols-3">
@@ -132,6 +134,7 @@ interface Toast {
 const ToastContext = createContext<((t: Omit<Toast, "id">) => void) | null>(null);
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const { t: tr } = useT();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
   const dismiss = useCallback((id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)), []);
@@ -139,7 +142,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (t: Omit<Toast, "id">) => {
       const id = ++seq.current;
       setToasts((ts) => [...ts, { ...t, id }].slice(-3));
-      if (t.tone !== "danger") setTimeout(() => dismiss(id), t.action ? 8000 : 6000);
+      if (t.tone !== "danger") setTimeout(() => dismiss(id), Math.max(t.action ? 12000 : 8000, (t.title.length + (t.body?.length ?? 0)) * 90));
     },
     [dismiss],
   );
@@ -177,7 +180,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               </div>
               <button
                 type="button"
-                aria-label="Dismiss"
+                aria-label={tr("Хаах", "Dismiss")}
                 onClick={() => dismiss(t.id)}
                 className="grid size-8 shrink-0 place-items-center rounded-sm text-ink-muted hover:bg-surface-sunken"
               >

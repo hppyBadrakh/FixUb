@@ -4,6 +4,7 @@ import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { useT } from "@/lib/i18n";
 import { IconButton } from "./button";
 
 /**
@@ -40,10 +41,13 @@ function useOverlayFocus(open: boolean, onClose: () => void, initial?: React.Ref
         if (!items.length) return;
         const first = items[0];
         const last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        // The panel itself holds focus on open (tabIndex -1): Shift+Tab from it must wrap too,
+        // otherwise focus escapes to the page behind the modal.
+        const here = document.activeElement;
+        if (e.shiftKey && (here === first || here === box.current)) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && (here === last || !box.current.contains(here))) {
           e.preventDefault();
           first.focus();
         }
@@ -113,6 +117,7 @@ export function Sheet({
   footer?: React.ReactNode;
 }) {
   const id = useId();
+  const { t } = useT();
   const box = useOverlayFocus(open, onClose);
   if (!open) return null;
   return toBody(
@@ -133,7 +138,7 @@ export function Sheet({
           <h2 id={id} className="text-title-3 font-[600]">
             {title}
           </h2>
-          <IconButton icon={X} label="Close" onClick={onClose} />
+          <IconButton icon={X} label={t("Хаах", "Close")} onClick={onClose} />
         </div>
         <div className={cn("overflow-y-auto px-5 py-4", !footer && "pb-[calc(16px+env(safe-area-inset-bottom))]")}>{children}</div>
         {footer && <div className="border-t border-line px-5 py-3 pb-[calc(12px+env(safe-area-inset-bottom))]">{footer}</div>}

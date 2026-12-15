@@ -233,13 +233,14 @@ export function TrendChart({
         ))}
       </div>
       {asTable ? (
-        <div className="max-h-64 overflow-auto">
+        // Scrollable, so it must be reachable by keyboard (tabIndex) and named (role + label).
+        <div className="max-h-64 overflow-auto" tabIndex={0} role="region" aria-label={summary}>
           <table className="w-full text-small tnum">
             <thead className="sticky top-0 bg-surface-sunken text-left text-caption text-ink-muted">
               <tr>
-                <th className="px-3 py-2 font-[550]">{t("Өдөр", "Day")}</th>
+                <th scope="col" className="px-3 py-2 font-[550]">{t("Өдөр", "Day")}</th>
                 {series.map((s) => (
-                  <th key={s.id} className="px-3 py-2 text-right font-[550]">
+                  <th key={s.id} scope="col" className="px-3 py-2 text-right font-[550]">
                     {s.label}
                   </th>
                 ))}
@@ -248,7 +249,7 @@ export function TrendChart({
             <tbody className="divide-y divide-line">
               {labels.map((l, i) => (
                 <tr key={l}>
-                  <td className="px-3 py-1.5">{formatDate(l, lang, false)}</td>
+                  <th scope="row" className="px-3 py-1.5 text-left font-normal">{formatDate(l, lang, false)}</th>
                   {series.map((s) => (
                     <td key={s.id} className="px-3 py-1.5 text-right">
                       {s.values[i]}
@@ -265,6 +266,7 @@ export function TrendChart({
             viewBox={`0 0 ${W} ${H}`}
             className="h-auto w-full overflow-visible"
             role="img"
+            aria-label={t("Өдөр тутмын чиг хандлагын график", "Daily trend chart")}
             aria-describedby={descId}
             onMouseLeave={() => setHover(null)}
             onMouseMove={(e) => {
@@ -324,7 +326,7 @@ export function TrendChart({
         <p id={descId} className="text-small text-ink-muted">
           {summary}
         </p>
-        <button type="button" onClick={() => setAsTable((v) => !v)} className="text-small font-[600] text-brand hover:underline">
+        <button type="button" onClick={() => setAsTable((v) => !v)} className="inline-flex items-center text-small font-[600] text-brand hover:underline [@media(pointer:coarse)]:min-h-11">
           {asTable ? t("График харуулах", "Show as chart") : t("Хүснэгтээр харах", "Show as table")}
         </button>
       </div>

@@ -84,6 +84,7 @@ export function TextField({
   autoComplete,
 }: TextFieldProps) {
   const id = useId();
+  const { t } = useT();
   const hintId = `${id}-hint`;
   const errId = `${id}-err`;
   const describedBy = [hint && hintId, error && errId].filter(Boolean).join(" ") || undefined;
@@ -137,7 +138,7 @@ export function TextField({
           <button
             type="button"
             onClick={onClear}
-            aria-label="Clear"
+            aria-label={t("Арилгах", "Clear")}
             className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-sm text-ink-subtle hover:bg-surface-sunken"
           >
             <X aria-hidden className="size-4" />
@@ -147,7 +148,7 @@ export function TextField({
       <div className="flex items-start justify-between gap-3">
         <FieldError id={errId} error={error} />
         {maxLength && multiline && (
-          <p className="ml-auto mt-1.5 shrink-0 text-caption text-ink-subtle tnum" aria-live="polite">
+          <p className="ml-auto mt-1.5 shrink-0 text-caption text-ink-subtle tnum">
             {value.length} / {maxLength.toLocaleString("en-US")}
           </p>
         )}
@@ -195,13 +196,18 @@ export function Select({
       <div className={hideLabel ? "sr-only" : undefined}>
         <FieldLabel htmlFor={id} label={label} required={required} />
       </div>
-      {hint && <p className="mt-0.5 text-small text-ink-subtle">{hint}</p>}
+      {hint && (
+        <p id={`${id}-hint`} className="mt-0.5 text-small text-ink-subtle">
+          {hint}
+        </p>
+      )}
       <div className={cn("relative", !hideLabel && "mt-1.5")}>
         <select
           id={id}
           value={value}
           aria-invalid={!!error || undefined}
-          aria-describedby={error ? `${id}-err` : undefined}
+          aria-required={required || undefined}
+          aria-describedby={[hint && `${id}-hint`, error && `${id}-err`].filter(Boolean).join(" ") || undefined}
           onChange={(e) => onChange(e.target.value)}
           className={cn(
             fieldBox,
@@ -236,8 +242,18 @@ export function SegmentedControl<T extends string>({
   label: string;
   className?: string;
 }) {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const at = Math.max(0, options.findIndex((o) => o.value === value));
+    const next = options[(at + step + options.length) % options.length];
+    onChange(next.value);
+    // Selection moves with focus, as for native radios.
+    requestAnimationFrame(() => e.currentTarget.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+  };
   return (
-    <div role="radiogroup" aria-label={label} className={cn("inline-flex rounded-sm bg-surface-sunken p-1", className)}>
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cn("inline-flex rounded-sm bg-surface-sunken p-1", className)}>
       {options.map((o) => {
         const selected = o.value === value;
         return (
@@ -246,6 +262,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
               "h-8 rounded-[6px] px-3 text-small font-[550] transition-colors duration-[200ms] [@media(pointer:coarse)]:h-10",

@@ -386,6 +386,9 @@
   .fx-spin {
     animation: none !important;
   }
+  html {
+    scroll-behavior: auto !important;
+  }
   *,
   *::before,
   *::after {
