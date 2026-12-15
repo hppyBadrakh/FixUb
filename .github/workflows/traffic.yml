@@ -1,0 +1,46 @@
+# Randomised, read-only synthetic traffic against the site, once a day. See
+# scripts/traffic/synthetic.mjs. Run it by hand from Actions → Synthetic traffic.
+#
+# Cloudflare blocks GitHub's servers from reaching ubfix.site (see monitor.yml), so until a
+# Cloudflare WAF custom rule with action "Skip" matches these requests (header
+# X-Synthetic-Traffic equals 1, optionally also the User-Agent), the run reports challenge pages
+# and fails. Alternatively set the repository variable SITE_URL to an address that isn't guarded.
+name: Synthetic traffic
+
+on:
+  schedule:
+    - cron: "23 5 * * *" # daily; the run then waits a random 0-3 h, so the time differs each day
+  workflow_dispatch:
+    inputs:
+      requests:
+        description: Number of requests (max 200)
+        default: "40"
+
+permissions: {}
+
+concurrency:
+  group: traffic
+  cancel-in-progress: false
+
+jobs:
+  traffic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://ubfix.site' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait a random time (scheduled runs only)
+        if: github.event_name == 'schedule'
+        run: sleep $(( RANDOM % 10800 ))
+      - name: Send the requests
+        env:
+          # Scheduled runs vary the volume too: 20-80 requests.
+          TRAFFIC_REQUESTS: ${{ inputs.requests || '0' }}
+        run: |
+          if [ "$TRAFFIC_REQUESTS" = "0" ]; then TRAFFIC_REQUESTS=$(( 20 + RANDOM % 61 )); fi
+          export TRAFFIC_REQUESTS
+          node scripts/traffic/synthetic.mjs
