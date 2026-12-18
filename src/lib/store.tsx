@@ -3,8 +3,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { PUBLIC_REFRESH_MS, useApi, useLiveApi } from "./api/hooks";
-import type { ActivityResponse, CategoriesResponse, MeResponse, OrganizationsResponse, ReportsResponse, SessionUser, StaffResponse } from "./api/types";
+import type { ActivityResponse, CategoriesResponse, MeResponse, MySignalsResponse, OrganizationsResponse, ReportsResponse, SessionUser, StaffResponse } from "./api/types";
 import { authClient } from "./auth-client";
+import { withMySignals } from "./my-signals";
 import { turnOffPushForSignOut } from "@/lib/push-device";
 import { forgetPrivateData } from "./pwa";
 import { makeCatalog, type Catalog } from "./catalog";
@@ -152,6 +153,9 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
   const calm = role === "admin" || isStaff ? undefined : { refreshInterval: PUBLIC_REFRESH_MS };
   const publicReports = useLiveApi<ReportsResponse>(on ? "/api/v1/reports" : null, calm);
   const myReports = useLiveApi<ReportsResponse>(role ? "/api/v1/reports?mine=1" : null);
+  // The public list is the same for everyone (so a cache can keep it); this is the signed-in
+  // user's own "me too" and "is it fixed?" answers, put back on top of it below.
+  const mySignals = useLiveApi<MySignalsResponse>(role ? "/api/v1/me/signals" : null);
   const staffReports = useLiveApi<ReportsResponse>(isStaff ? "/api/v1/staff/reports" : null);
   const adminReports = useLiveApi<ReportsResponse>(role === "admin" ? "/api/v1/admin/reports" : null);
   const organizations = useLiveApi<OrganizationsResponse>(on ? "/api/v1/organizations" : null, calm);
@@ -168,7 +172,7 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
     for (const list of [publicReports.data, myReports.data, staffReports.data, adminReports.data]) {
       for (const r of list?.reports ?? []) byId.set(r.id, r);
     }
-    const reports = [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+    const reports = [...byId.values()].map((r) => (user ? withMySignals(r, user.id, mySignals.data) : r)).sort((a, b) => b.createdAt - a.createdAt);
     return {
       reports,
       organizations: organizations.data?.organizations ?? [],
@@ -176,7 +180,7 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
       users: staff.data?.users ?? [],
       activity: activity.data?.events ?? [],
     };
-  }, [publicReports.data, myReports.data, staffReports.data, adminReports.data, organizations.data, categories.data, staff.data, activity.data]);
+  }, [publicReports.data, myReports.data, staffReports.data, adminReports.data, mySignals.data, user, organizations.data, categories.data, staff.data, activity.data]);
 
   // Rows that changed since the server's last answer are highlighted for a moment.
   const lastState = useRef<AppState | null>(null);
@@ -195,6 +199,7 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
     answered(organizations) &&
     answered(categories) &&
     answered(myReports, !!role) &&
+    answered(mySignals, !!role) &&
     answered(staffReports, isStaff) &&
     answered(adminReports, role === "admin");
 

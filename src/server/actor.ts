@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import type { Db } from "@/db/client";
 import { organizationMembers, organizations, organizationUnits, users } from "@/db/schema";
@@ -57,35 +57,41 @@ export async function getActor(db: Db): Promise<Actor | null> {
   const session = await createAuth(db).api.getSession({ headers: await headers() });
   if (!session) return null;
 
-  const [user] = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      emailVerified: users.emailVerified,
-      platformRole: users.platformRole,
-      bannedAt: users.bannedAt,
-      consentedAt: users.consentedAt,
-      consentVersion: users.consentVersion,
-    })
-    .from(users)
-    .where(eq(users.id, session.user.id))
-    .limit(1);
+  // The user row and the memberships both only need the session's user id, so they go to D1 as
+  // one batch: one round trip instead of two. Nothing is cached, so a role change or a ban still
+  // applies on the very next request.
+  const [[user], memberships] = await db.batch([
+    db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        emailVerified: users.emailVerified,
+        platformRole: users.platformRole,
+        bannedAt: users.bannedAt,
+        consentedAt: users.consentedAt,
+        consentVersion: users.consentVersion,
+      })
+      .from(users)
+      .where(eq(users.id, session.user.id))
+      .limit(1),
+    db
+      .select({
+        organizationId: organizationMembers.organizationId,
+        // Aliased: inside db.batch() D1 returns rows keyed by column name, so two columns that are
+        // both called `slug` would overwrite each other.
+        organizationSlug: sql<string>`${organizations.slug}`.as("organization_slug"),
+        role: organizationMembers.role,
+        unitId: organizationMembers.unitId,
+        unitSlug: sql<string | null>`${organizationUnits.slug}`.as("unit_slug"),
+      })
+      .from(organizationMembers)
+      .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
+      .leftJoin(organizationUnits, eq(organizationUnits.id, organizationMembers.unitId))
+      .where(eq(organizationMembers.userId, session.user.id))
+      .orderBy(asc(organizationMembers.createdAt), asc(organizationMembers.organizationId)),
+  ]);
   if (!user || user.bannedAt) return null;
-
-  const memberships = await db
-    .select({
-      organizationId: organizationMembers.organizationId,
-      organizationSlug: organizations.slug,
-      role: organizationMembers.role,
-      unitId: organizationMembers.unitId,
-      unitSlug: organizationUnits.slug,
-    })
-    .from(organizationMembers)
-    .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
-    .leftJoin(organizationUnits, eq(organizationUnits.id, organizationMembers.unitId))
-    .where(eq(organizationMembers.userId, user.id))
-    .orderBy(asc(organizationMembers.createdAt), asc(organizationMembers.organizationId));
 
   const primary = memberships[0];
   const owner = isBootstrapAdmin(user);

@@ -158,6 +158,25 @@ export async function loadReports(
   const orgById = new Map(orgs.map((o) => [o.id, o]));
   const unitSlug = new Map(units.map((u) => [u.id, u.slug]));
   const confirmed = new Set(myConfirmations.map((c) => c.reportId));
+  const group = <T, K>(items: readonly T[], key: (item: T) => K): Map<K, T[]> => {
+    const map = new Map<K, T[]>();
+    for (const item of items) {
+      const list = map.get(key(item));
+      if (list) list.push(item);
+      else map.set(key(item), [item]);
+    }
+    return map;
+  };
+  // One pass each, so building the list stays linear in reports + rows (the order of every
+  // query is kept inside each group).
+  const eventsOf = group(events, (e) => e.reportId);
+  const assignmentsOf = group(assignments, (a) => a.targetId);
+  const photosOf = group(
+    images.filter((i) => i.statusEventId === null),
+    (i) => i.reportId,
+  );
+  const flagsOf = group(flags, (f) => f.reportId);
+  const feedbackOf = group(feedback, (f) => f.resolutionEventId);
   const completionPhoto = new Map(images.filter((i) => i.statusEventId !== null).map((i) => [i.statusEventId!, i.id]));
   const someone = (userId: string | null) => (viewer && userId === viewer.id ? viewer.id : ANONYMOUS);
 
@@ -174,8 +193,7 @@ export async function loadReports(
     const internal = isAdmin || (!!viewer && !!r.organizationId && viewer.memberships.some((m) => m.organizationId === r.organizationId));
 
     const timeline: TimelineEvent[] = [
-      ...events
-        .filter((e) => e.reportId === r.id)
+      ...(eventsOf.get(r.id) ?? [])
         .map((e): TimelineEvent => ({
           id: `s${e.id}`,
           type: "status",
@@ -188,8 +206,7 @@ export async function loadReports(
           actorKind: e.actorKind,
           actorLabel: actorLabel(e.actorKind, e.actorOrganizationId),
         })),
-      ...assignments
-        .filter((a) => a.targetId === r.id)
+      ...(assignmentsOf.get(r.id) ?? [])
         .flatMap((a): TimelineEvent[] => {
           const meta = a.metadata as { organizationId?: string; unitId?: string | null };
           const org = meta.organizationId ? orgById.get(meta.organizationId) : undefined;
@@ -208,7 +225,7 @@ export async function loadReports(
         }),
     ].sort((a, b) => a.at - b.at);
 
-    const verdicts = resolved.has(r.id) ? feedback.filter((f) => f.resolutionEventId === resolutionOf.get(r.id)) : [];
+    const verdicts = resolved.has(r.id) ? (feedbackOf.get(resolutionOf.get(r.id)!) ?? []) : [];
     const others = Math.max(0, r.confirmationCount - (confirmed.has(r.id) ? 1 : 0));
 
     return {
@@ -236,11 +253,10 @@ export async function loadReports(
       organizationId: r.organizationId ? orgById.get(r.organizationId)?.slug : undefined,
       unitId: r.unitId ? unitSlug.get(r.unitId) : undefined,
       reporterId: mine ? viewer.id : null,
-      photoIds: images.filter((i) => i.reportId === r.id && i.statusEventId === null).map((i) => i.id),
+      photoIds: (photosOf.get(r.id) ?? []).map((i) => i.id),
       confirmations: [...(confirmed.has(r.id) ? [viewer!.id] : []), ...new Array<string>(others).fill(ANONYMOUS)],
       feedback: verdicts.map((f) => ({ userId: someone(f.userId), verdict: f.verdict })),
-      flags: flags
-        .filter((f) => f.reportId === r.id)
+      flags: (flagsOf.get(r.id) ?? [])
         .map((f): Flag => ({
           id: f.id,
           userId: someone(f.flaggerId),

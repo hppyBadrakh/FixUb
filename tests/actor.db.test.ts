@@ -1,6 +1,7 @@
 // getActor(): session cookie → the user's role and organization, read from the database.
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { DrizzleD1Database } from "drizzle-orm/d1";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { users } from "@/db/schema";
 import { getActor } from "@/server/actor";
 import { withDb } from "@/server/db";
@@ -65,5 +66,23 @@ describe("getActor", () => {
       await withDb((db) => db.update(users).set({ bannedAt: null }).where(eq(users.id, id)));
     }
     expect(await as("otherCitizen", whoAmI)).toMatchObject({ id });
+  });
+
+  it("reads the user and the memberships in one batch, and a role change applies on the next call", async () => {
+    const batch = vi.spyOn(DrizzleD1Database.prototype, "batch");
+    try {
+      expect(await as("roadStaff", whoAmI)).toMatchObject({ role: "org_staff" });
+      expect(batch).toHaveBeenCalledTimes(1);
+    } finally {
+      batch.mockRestore();
+    }
+    const id = PERSONAS.roadStaff;
+    await withDb((db) => db.update(users).set({ platformRole: "admin" }).where(eq(users.id, id)));
+    try {
+      expect(await as("roadStaff", whoAmI)).toMatchObject({ role: "admin", platformRole: "admin" });
+    } finally {
+      await withDb((db) => db.update(users).set({ platformRole: "citizen" }).where(eq(users.id, id)));
+    }
+    expect(await as("roadStaff", whoAmI)).toMatchObject({ role: "org_staff" });
   });
 });

@@ -43,6 +43,11 @@ export interface RouteRule {
   params?: Lazy<Record<string, string>>;
   /** For example staff reading another organization's report: 404. */
   refusals?: { name: string; as: Persona; url: Lazy<string>; params?: Lazy<Record<string, string>>; status: number }[];
+  /**
+   * The answer is the same for everyone and a shared cache may keep it for a short time
+   * (src/server/api.ts). Everything else is `no-store`. Set it only where the route never reads the session.
+   */
+  shared?: true;
   /** The endpoint answers with a file (a photo), not with JSON `{ data }`. */
   file?: { contentType: string };
 }
@@ -197,13 +202,15 @@ export const ACTIONS: Record<string, ActionRule> = {
 
 /** Key: the folder under `src/app/api/v1`, e.g. "reports/[id]". */
 export const ROUTES: Record<string, RouteRule> = {
-  categories: { allowed: "public" },
+  categories: { allowed: "public", shared: true },
   me: { allowed: "public" },
-  organizations: { allowed: "public" },
+  "me/signals": { allowed: ANY_ROLE },
+  organizations: { allowed: "public", shared: true },
   notifications: { allowed: ANY_ROLE },
-  statistics: { allowed: "public" },
+  statistics: { allowed: "public", shared: true },
   reports: {
     allowed: "public",
+    shared: true,
     refusals: [
       { name: "asking for \"my reports\" without signing in", as: "signedOut", url: () => "/api/v1/reports?mine=1", status: 401 },
       { name: "a map box that isn't one", as: "citizen", url: () => "/api/v1/reports?bbox=1,2,x", status: 400 },

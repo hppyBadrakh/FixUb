@@ -19,5 +19,6 @@ export async function GET(request: Request) {
       const { days } = parseSearchParams(querySchema, request);
       return loadStatistics(db, { now: Date.now(), days });
     }),
+    { shared: true },
   );
 }

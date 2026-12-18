@@ -6,5 +6,5 @@ import { withDb } from "@/server/db";
 import { listOrganizations } from "@/server/queries/organizations";
 
 export async function GET() {
-  return api<OrganizationsResponse>(() => withDb(async (db) => ({ organizations: await listOrganizations(db) })));
+  return api<OrganizationsResponse>(() => withDb(async (db) => ({ organizations: await listOrganizations(db) })), { shared: true });
 }

@@ -10,7 +10,10 @@
 // last 90 days, so it stays a bounded size as history grows. Older ones are still reachable
 // by reference and at GET /api/v1/reports/{id}.
 //
-// Everyone gets public reports only (see wherePublic). Nobody is identified in the answer (see queries/reports.ts).
+// Everyone gets public reports only (see wherePublic), and the answer is the same for everyone:
+// nobody is identified in it (see queries/reports.ts) and the session is not read, so a shared cache
+// may keep it for 30 s. What the signed-in user said about these reports (their "me too" and "is it
+// fixed?" answers) is at GET /api/v1/me/signals; `?mine=1` is never cached.
 import { and, eq, gte, inArray, or, type SQL } from "drizzle-orm";
 import * as z from "zod";
 import { reports } from "@/db/schema";
@@ -54,21 +57,26 @@ const querySchema = z.object({
 });
 
 export async function GET(request: Request) {
-  return api<ReportsResponse>(() =>
-    withDb(async (db) => {
-      const q = parseSearchParams(querySchema, request);
-      const actor = await getActor(db);
+  // `?mine=1` is one person's list; everything else is the same for every visitor, so it never
+  // reads the session and a shared cache may keep it (see SHARED_CACHE in src/server/api.ts).
+  const mine = new URL(request.url).searchParams.get("mine") === "1";
+  return api<ReportsResponse>(
+    () =>
+      withDb(async (db) => {
+        const q = parseSearchParams(querySchema, request);
+        const actor = q.mine ? requireActor(await getActor(db)) : null;
 
-      const filters: (SQL | undefined)[] = [q.mine ? whereReportedBy(requireActor(actor).id) : wherePublic()];
-      if (q.ref) filters.push(eq(reports.ref, q.ref));
-      else if (!q.mine) {
-        const since = new Date(Date.now() - LIMITS.publicHistoryDays * 864e5);
-        filters.push(or(inArray(reports.status, OPEN_STATUSES), gte(reports.statusChangedAt, since)));
-      }
-      if (q.bbox) filters.push(whereInBox(q.bbox as [number, number, number, number]));
-      if (q.status?.length) filters.push(inArray(reports.status, q.status));
-      if (q.category) filters.push(whereCategory(q.category));
-      return { reports: await loadReports(db, actor, and(...filters)) };
-    }),
+        const filters: (SQL | undefined)[] = [actor ? whereReportedBy(actor.id) : wherePublic()];
+        if (q.ref) filters.push(eq(reports.ref, q.ref));
+        else if (!actor) {
+          const since = new Date(Date.now() - LIMITS.publicHistoryDays * 864e5);
+          filters.push(or(inArray(reports.status, OPEN_STATUSES), gte(reports.statusChangedAt, since)));
+        }
+        if (q.bbox) filters.push(whereInBox(q.bbox as [number, number, number, number]));
+        if (q.status?.length) filters.push(inArray(reports.status, q.status));
+        if (q.category) filters.push(whereCategory(q.category));
+        return { reports: await loadReports(db, actor, and(...filters)) };
+      }),
+    { shared: !mine },
   );
 }
