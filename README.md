@@ -274,8 +274,9 @@ time, install the browser: `npx playwright install chromium`.
 
 ## Deploy to Cloudflare Workers
 
-Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run build` and
-`npx wrangler deploy` commands. `npm run build` runs the OpenNext adapter, which calls
+Pushing to `main` deploys through the gated Deploy workflow (see
+[Gated deploys and staging](#gated-deploys-and-staging); until it is set up, Workers Builds does it),
+which runs the `npm run build` and `npx wrangler deploy` commands. `npm run build` runs the OpenNext adapter, which calls
 `npm run build:next` (plain `next build`) and writes the Worker to `.open-next/`, then copies
 the prerendered pages into the Worker's static assets (`opennextjs-cloudflare populateCache local`).
 
@@ -598,24 +599,53 @@ Measures already in the code: tabs in the background don't poll; only the consol
 15 s; the public list holds open reports plus the last 90 days and is capped at 1,000; writes
 are rate limited per user.
 
-### A staging site
+### Gated deploys and staging
 
-Today every merge to `main` goes straight to the live site, after CI (lint, build, the server
-tests and the browser tests). To get a place to try things first:
+`.github/workflows/deploy.yml` replaces Workers Builds as the thing that deploys. After CI is green
+on a push it builds once, applies pending D1 migrations, then runs `wrangler deploy`, so code and
+schema come from the same commit.
 
-1. Create a second D1 database (`npx wrangler d1 create fixub-staging`), add an `env.staging`
-   block to `wrangler.jsonc` whose `d1_databases` entry binds it as `DB` (its `database_name`,
-   `database_id` and `"migrations_dir": "drizzle"`, like `env.dev`), and apply the migrations to
-   it: `npx wrangler d1 migrations apply DB --env staging --remote` (the same form as
-   `db:migrate:dev`; without the `env.staging` block the name does not resolve).
-2. Cloudflare dashboard: create a second Worker (`fixub-staging`) with Workers Builds connected
-   to a `staging` Git branch, the same build and deploy commands, and its own variables:
-   its own D1 binding `DB` (the staging database), `BETTER_AUTH_SECRET` (a new one), `BETTER_AUTH_URL`
-   (its `workers.dev` address), `DEMO_LOGIN=true`. In `wrangler.jsonc` the Worker name and the
-   `WORKER_SELF_REFERENCE` service must then come from the environment being deployed.
-3. Merge to `staging` first, look, then merge to `main`.
+| Branch | Goes to | Gate |
+| --- | --- | --- |
+| `main` | production (`fixub`, D1 `fixub`, R2 `fixub-photos`) | the `production` environment's required reviewers |
+| `staging` | staging (`fixub-staging`, D1 `fixub-staging`, R2 `fixub-photos-staging`) | none |
 
-This is not set up: it needs the two dashboards.
+A production run that waits for approval is skipped if `main` has a newer commit by then, so an
+old commit never replaces a new one. **Migrations run before the new code, so write them to be
+compatible with the previous version** (add columns and tables first, remove them in a later
+release). A run that fails after the migration step leaves the new schema with the old Worker.
+To try something first: push or merge to `staging`, look at the staging site, then merge to `main`.
+Run it by hand from Actions → Deploy → Run workflow (staging, or production from `main`).
+
+**Setup, once, by hand** (nothing here has been applied; until it is, the workflow can't deploy):
+
+1. Cloudflare, staging resources:
+   `npx wrangler d1 create fixub-staging --location apac` and
+   `npx wrangler r2 bucket create fixub-photos-staging`. Put the new database's id in
+   `env.staging.d1_databases[0].database_id` in `wrangler.jsonc` (it is a placeholder now) and commit it.
+2. Cloudflare API tokens (My Profile → API Tokens), one for production and a separate one for
+   staging: the "Edit Cloudflare Workers" template plus *D1: Edit* and *Workers R2 Storage: Edit*.
+   The staging token can be limited to the staging resources. Note the Account ID too.
+3. GitHub → Settings → Environments: create `production` and `staging`.
+   - `production`: tick *Required reviewers* (add yourself and a second person), set *Deployment
+     branches* to `main` only. Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+   - `staging`: *Deployment branches*: `staging`. Secrets: `CLOUDFLARE_API_TOKEN` (the staging
+     token), `CLOUDFLARE_ACCOUNT_ID`. Variable `STAGING_URL` (the `workers.dev` address).
+   - Optional variables on both: `NEXT_PUBLIC_MAP_STYLE_URL` (read at build time), `SITE_URL` (production).
+4. Staging Worker secrets (`npx wrangler secret put <NAME> --env staging`, after the first
+   deploy creates the Worker, or `npx wrangler deploy --env staging` once by hand): a new
+   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the staging address), `DEMO_LOGIN=true`, and
+   VAPID keys if you test push (`npm run push:keys`). Never reuse the production values.
+5. Create the `staging` branch from `main` (`git push origin main:staging`). Protect it like `main`
+   (Settings → Branches), since a push to it deploys.
+6. Switch off Workers Builds for `fixub` (dashboard → Workers → `fixub` → Settings → Builds →
+   Disconnect) in the same moment as the first approved production run; otherwise every merge
+   deploys twice, once without waiting for approval or migrations. Production secrets already in
+   the Worker's settings stay.
+7. Branch protection on `main`: keep requiring the CI jobs; they are what the Deploy workflow waits for.
+8. Migrations that were run by hand with `npm run db:migrate:prod` before a merge are no longer needed;
+   that script still works for emergencies. Roll back with the Deployments tab (code only; D1 is
+   restored with Time Travel, see the runbook).
 
 ### Security
 

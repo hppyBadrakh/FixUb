@@ -50,6 +50,29 @@
           "remote": true
         }
       ]
+    },
+    // A second, separate copy of the site for trying a change before it reaches the live one:
+    // its own Worker ("fixub-staging", the top-level name plus "-staging"), its own D1 database
+    // and its own R2 bucket. Deployed by .github/workflows/deploy.yml from the `staging` branch.
+    // Create the database and the bucket first and put the real database_id below: README →
+    // "Gated deploys and staging". Until then the id is a placeholder and a staging deploy fails.
+    "staging": {
+      "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+      "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "fixub-staging" }],
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "invocation_logs": true },
+        "traces": { "enabled": true }
+      },
+      "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "fixub-photos-staging" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fixub-staging",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "drizzle"
+        }
+      ]
     }
   }
 }
