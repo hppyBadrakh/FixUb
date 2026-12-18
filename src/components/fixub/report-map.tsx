@@ -88,8 +88,11 @@ export function ReportMap({
   detailHref,
   compact = false,
   loadOn = "idle",
+  onViewport,
 }: {
   reports?: Report[];
+  /** Called with (west, south, east, north) when the map has loaded and after every move. */
+  onViewport?: (box: [number, number, number, number]) => void;
   selectedId?: string | null;
   onSelect?: (id: string | null) => void;
   mode?: "browse" | "pick" | "static";
@@ -144,9 +147,9 @@ export function ReportMap({
   const [locating, setLocating] = useState(false);
 
   // Latest props for map event handlers created once.
-  const latest = useRef({ reports, onSelect: select, onPick, mode, lang });
+  const latest = useRef({ reports, onSelect: select, onPick, mode, lang, onViewport });
   useEffect(() => {
-    latest.current = { reports, onSelect: select, onPick, mode, lang };
+    latest.current = { reports, onSelect: select, onPick, mode, lang, onViewport };
   });
 
   const sync = useCallback(() => {
@@ -278,6 +281,8 @@ export function ReportMap({
       });
       map.on("moveend", () => {
         sync();
+        const b = map?.getBounds();
+        if (b) latest.current.onViewport?.([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
         if (latest.current.mode === "pick" && map) {
           const c = map.getCenter();
           latest.current.onPick?.({ lng: c.lng, lat: c.lat, accuracyM: pendingAccuracy.current });

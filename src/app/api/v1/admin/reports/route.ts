@@ -6,7 +6,16 @@
 //   ?category=roads                category slug
 //   ?organizationId=org-road|none  organization slug; "none" = not assigned to anyone
 //   ?sort=priority|oldest|newest   default priority (critical first, then oldest first)
-//   ?limit=100                     1 to 1000
+//   ?subcategory=pothole&district=sukhbaatar&visibility=visible|hidden
+//   ?flags=open|none               only reports with, or without, an open flag
+//   ?review=1                      open, visible reports with no priority or no organization yet
+//   ?recent=1                      open reports and those whose status changed in the last 90 days
+//   ?q=text                        reference, place, description or district contains the text
+//   ?limit=100                     1 to 1000 (default 1000)
+//   ?cursor=...                    the previous answer's `nextCursor`: the page after it
+//
+// The answer is `{ reports, nextCursor }`; `nextCursor` is null on the last page. Pages follow a
+// keyset (the sort key, then created_at and id), so reports created meanwhile never shift them.
 //
 // Admin only: 401 when signed out, 403 for everyone else.
 import type { ReportsResponse } from "@/lib/api/types";
@@ -14,8 +23,7 @@ import { getActor, requireRole } from "@/server/actor";
 import { api } from "@/server/api";
 import { withDb } from "@/server/db";
 import { parseSearchParams } from "@/server/parse";
-import { queueOrder, queueWhere } from "@/server/queries/queues";
-import { loadReports } from "@/server/queries/reports";
+import { loadQueuePage } from "@/server/queries/queues";
 import { queueFiltersSchema } from "@/server/schemas";
 
 export async function GET(request: Request) {
@@ -23,7 +31,7 @@ export async function GET(request: Request) {
     withDb(async (db) => {
       const admin = requireRole(await getActor(db), "admin");
       const filters = parseSearchParams(queueFiltersSchema, request);
-      return { reports: await loadReports(db, admin, queueWhere(filters), { orderBy: queueOrder(filters.sort), limit: filters.limit }) };
+      return loadQueuePage(db, admin, filters);
     }),
   );
 }

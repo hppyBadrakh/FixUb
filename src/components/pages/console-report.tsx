@@ -22,6 +22,8 @@ import { useT } from "@/lib/i18n";
 import { CLOSURE_LABEL, DISTRICT_META, FLAG_REASON_LABEL, PRIORITY_META, PRIORITY_ORDER, STATUS_META } from "@/lib/meta";
 import { useNow, useStore } from "@/lib/store";
 import type { ErrorCode } from "@/server/errors";
+import { LIVE_REFRESH_MS, useApi } from "@/lib/api/hooks";
+import type { ReportResponse } from "@/lib/api/types";
 import type { ClosureReason, Priority, ReportStatus } from "@/lib/types";
 
 export function ConsoleReport({ area }: { area: "admin" | "staff" }) {
@@ -30,7 +32,11 @@ export function ConsoleReport({ area }: { area: "admin" | "staff" }) {
   const { lang, t, pick } = useT();
   const toast = useToast();
   const now = useNow();
-  const report = state.reports.find((r) => r.id === id);
+  // Usually the report is in the store's lists (open ones and those changed in the last 90
+  // days). An older one, found through the paged queues, is read on its own.
+  const listed = state.reports.find((r) => r.id === id);
+  const single = useApi<ReportResponse>(ready && !listed ? `/api/v1/reports/${id}` : null, { refreshInterval: LIVE_REFRESH_MS });
+  const report = listed ?? single.data?.report;
   const back = area === "admin" ? "/admin/reports" : "/staff";
 
   // Assignment form (admin)
@@ -75,7 +81,7 @@ export function ConsoleReport({ area }: { area: "admin" | "staff" }) {
       .slice(0, 8);
   }, [report, state.reports]);
 
-  if (!ready) return <PageSkeleton />;
+  if (!ready || (!listed && single.isLoading)) return <PageSkeleton />;
   if (!report || !user || (area === "staff" && !canWorkOn(user, report))) {
     return (
       <EmptyState
