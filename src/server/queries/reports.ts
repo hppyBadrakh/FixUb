@@ -41,6 +41,8 @@ export const SYSTEM: Bi = { mn: "Систем", en: "System" };
 
 /** Lists are capped so one request can't read the whole table forever. Newest first unless asked otherwise. */
 const MAX_REPORTS = 1000;
+/** `loadReports` may read one row past the cap, so a caller can tell that there is more. */
+const MAX_ROWS = MAX_REPORTS + 1;
 
 /** Not hidden by moderation. What the consoles count. */
 export const whereVisible = eq(reports.visibility, "visible");
@@ -116,7 +118,7 @@ export async function loadReports(
     .leftJoin(users, eq(users.id, reports.prioritySetBy))
     .where(where)
     .orderBy(...orderBy)
-    .limit(Math.min(limit, MAX_REPORTS));
+    .limit(Math.min(limit, MAX_ROWS));
   if (rows.length === 0) return [];
 
   const ids = rows.map((r) => r.id);

@@ -32,6 +32,7 @@ import { cn } from "@/lib/cn";
 import { useT } from "@/lib/i18n";
 import { ROLE_LABEL } from "@/lib/meta";
 import { useOutbox } from "@/lib/outbox/provider";
+import { useDashboard } from "@/lib/api/dashboard";
 import { useStore } from "@/lib/store";
 import { OPEN_STATUSES } from "@/lib/meta";
 import type { Role } from "@/lib/types";
@@ -389,6 +390,8 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
   const allowed =
     !!user && (area === "admin" ? user.role === "admin" : user.role === "org_staff" || user.role === "org_manager");
   const org = state.organizations.find((o) => o.id === user?.organizationId);
+  // Counted in SQL over every report; the loaded window stands in until the answer arrives.
+  const dashboard = useDashboard(area, 7);
 
   const items: { href: string; mn: string; en: string; icon: LucideIcon; count?: number; exact?: boolean }[] =
     area === "admin"
@@ -399,7 +402,7 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
             mn: "Мэдээллүүд",
             en: "Reports",
             icon: Inbox,
-            count: state.reports.filter((r) => !r.organizationId && OPEN_STATUSES.includes(r.status) && r.visibility === "visible").length,
+            count: dashboard?.summary.unassigned ?? state.reports.filter((r) => !r.organizationId && OPEN_STATUSES.includes(r.status) && r.visibility === "visible").length,
           },
           { href: "/admin/organizations", mn: "Байгууллагууд", en: "Organizations", icon: Building2 },
           { href: "/admin/categories", mn: "Ангилал", en: "Categories", icon: Tags },
@@ -409,7 +412,7 @@ export function ConsoleShell({ area, children }: { area: "admin" | "staff"; chil
             mn: "Хяналт",
             en: "Moderation",
             icon: Flag,
-            count: state.reports.filter((r) => r.flags.some((f) => f.status === "open")).length,
+            count: dashboard?.flagged ?? state.reports.filter((r) => r.flags.some((f) => f.status === "open")).length,
           },
         ]
       : [

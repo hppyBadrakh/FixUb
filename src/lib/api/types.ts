@@ -73,6 +73,8 @@ export interface UploadedPhoto {
  */
 export interface ReportsResponse {
   reports: Report[];
+  /** Admin and staff queues only: pass as `?cursor=` for the next page. Null on the last page. */
+  nextCursor?: string | null;
 }
 
 /* ---- GET /api/v1/reports/{id} ---- */
