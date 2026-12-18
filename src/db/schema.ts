@@ -362,6 +362,8 @@ export const reports = sqliteTable(
     // My reports.
     index("reports_reporter_idx").on(t.reporterId, sql`${t.createdAt} desc`),
     index("reports_duplicate_of_idx").on(t.duplicateOfId).where(sql`${t.duplicateOfId} IS NOT NULL`),
+    // The public list and the statistics: visible reports by status, newest first.
+    index("reports_public_status_idx").on(t.status, t.createdAt).where(sql`${t.visibility} = 'visible'`),
   ],
 );
 
@@ -386,6 +388,8 @@ export const reportStatusEvents = sqliteTable(
   },
   (t) => [
     index("report_status_events_report_idx").on(t.reportId, t.id),
+    // Statistics: "resolved in the last N days" and "first response" read events by target status and time.
+    index("report_status_events_to_status_idx").on(t.toStatus, t.createdAt, t.reportId),
     check(
       "report_status_events_from_check",
       sql`${t.fromStatus} IN ('reported','investigating','in_progress','resolved','closed')`,
@@ -440,6 +444,8 @@ export const reportImages = sqliteTable(
     uniqueIndex("report_images_status_event_key")
       .on(t.statusEventId)
       .where(sql`${t.statusEventId} IS NOT NULL`),
+    // Loading a list of reports reads their photos by report id.
+    index("report_images_report_idx").on(t.reportId),
     check("report_images_width_check", sql`${t.width} > 0`),
     check("report_images_height_check", sql`${t.height} > 0`),
     check("report_images_bytes_check", sql`${t.bytes} > 0`),

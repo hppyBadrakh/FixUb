@@ -19,5 +19,5 @@ import { withDb } from "@/server/db";
 import { listCategories } from "@/server/queries/categories";
 
 export async function GET() {
-  return api(() => withDb(async (db) => ({ categories: await listCategories(db) })));
+  return api(() => withDb(async (db) => ({ categories: await listCategories(db) })), { shared: true });
 }

@@ -129,7 +129,8 @@ describe("GET endpoints refuse the wrong role", () => {
             expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
             return;
           }
-          expect(res.headers.get("cache-control")).toBe("no-store");
+          // Only a success of a shared route may be cached; a refusal never is.
+          expect(res.headers.get("cache-control")).toBe(allowed && rule.shared ? "public, s-maxage=30, stale-while-revalidate=60" : "no-store");
           const body = (await res.json()) as { data?: unknown; error?: { code: string } };
           if (allowed) expect(body.data).toBeDefined();
           else expect(body.error?.code).toBe(persona === "signedOut" ? "signed_out" : "forbidden");

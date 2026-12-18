@@ -148,7 +148,7 @@ function apiCache(url) {
     // The public list; filtered variants (a map box, a reference) aren't worth keeping.
     return [...q.keys()].length === 0 ? CACHES.public : null;
   }
-  if (path === "/api/v1/me" || path === "/api/v1/notifications" || /^\/api\/v1\/reports\/[^/]+$/.test(path)) return CACHES.private;
+  if (path === "/api/v1/me" || path === "/api/v1/me/signals" || path === "/api/v1/notifications" || /^\/api\/v1\/reports\/[^/]+$/.test(path)) return CACHES.private;
   if (/^\/api\/v1\/photos\/[^/]+$/.test(path)) return CACHES.photos;
   return null;
 }

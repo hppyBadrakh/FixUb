@@ -75,6 +75,14 @@ export interface ReportsResponse {
   reports: Report[];
 }
 
+/* ---- GET /api/v1/me/signals ---- */
+
+/** The signed-in user's own "me too" and "is it fixed?" answers, by report id. */
+export interface MySignalsResponse {
+  confirmed: string[];
+  verdicts: Record<string, "fixed" | "not_fixed">;
+}
+
 /* ---- GET /api/v1/reports/{id} ---- */
 
 export interface ReportResponse {

@@ -15,6 +15,13 @@
       "when": 1796613350075,
       "tag": "0001_counters",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797556593931,
+      "tag": "0002_phase1_indexes",
+      "breakpoints": true
     }
   ]
 }
