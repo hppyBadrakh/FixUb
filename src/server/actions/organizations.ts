@@ -10,6 +10,7 @@ import { getActor, requireRole } from "@/server/actor";
 import { atomically } from "@/server/atomic";
 import { AppError, constraintKind } from "@/server/errors";
 import { rateLimit } from "@/server/rate-limit";
+import { purgeShared } from "@/server/shared-cache";
 
 // Ids are slugs. The limits match the CHECK constraints in src/db/schema.ts.
 const slug = z.string().regex(/^[a-z0-9-]{2,60}$/);
@@ -40,6 +41,7 @@ export async function saveOrganization(input: unknown) {
     try {
       // Nothing to read first, so nothing to guard: the batch writes the organization as given.
       await atomically(db, async (w) => {
+        w.afterCommit(() => purgeShared("organizations", "categories"));
         // The id is used only if the slug is new: an existing organization keeps its own.
         w.add(
           db

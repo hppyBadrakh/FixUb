@@ -121,9 +121,12 @@ export async function loadReports(
 
   const ids = rows.map((r) => r.id);
   const isAdmin = viewer?.role === "admin";
-  const none = Promise.resolve([]);
+  const nothing = sql`false`;
 
-  const [orgs, units, events, images, assignments, myConfirmations, flags] = await Promise.all([
+  // Everything else goes to D1 as one batch, so a list costs two round trips however much hangs on
+  // its reports. Inside db.batch() rows come back keyed by column name: no query here may select
+  // two columns with the same name without an alias.
+  const [orgs, units, events, images, assignments, myConfirmations, flags, feedback] = await db.batch([
     db.select({ id: organizations.id, slug: organizations.slug, nameMn: organizations.nameMn, nameEn: organizations.nameEn }).from(organizations),
     db.select({ id: organizationUnits.id, slug: organizationUnits.slug }).from(organizationUnits),
     db.select().from(reportStatusEvents).where(inList(reportStatusEvents.reportId, ids)).orderBy(asc(reportStatusEvents.id)),
@@ -137,23 +140,27 @@ export async function loadReports(
       .from(auditEvents)
       .where(and(eq(auditEvents.action, "report.assign"), eq(auditEvents.targetType, "report"), inList(auditEvents.targetId, ids)))
       .orderBy(asc(auditEvents.id)),
-    viewer
-      ? db
-          .select({ reportId: reportConfirmations.reportId })
-          .from(reportConfirmations)
-          .where(and(eq(reportConfirmations.userId, viewer.id), inList(reportConfirmations.reportId, ids)))
-      : none,
-    isAdmin ? db.select().from(moderationFlags).where(inList(moderationFlags.reportId, ids)).orderBy(asc(moderationFlags.createdAt)) : none,
+    db
+      .select({ reportId: reportConfirmations.reportId })
+      .from(reportConfirmations)
+      .where(viewer ? and(eq(reportConfirmations.userId, viewer.id), inList(reportConfirmations.reportId, ids)) : nothing),
+    db
+      .select()
+      .from(moderationFlags)
+      .where(isAdmin ? inList(moderationFlags.reportId, ids) : nothing)
+      .orderBy(asc(moderationFlags.createdAt)),
+    db
+      .select({ resolutionEventId: resolutionFeedback.resolutionEventId, userId: resolutionFeedback.userId, verdict: resolutionFeedback.verdict })
+      .from(resolutionFeedback)
+      .innerJoin(reportStatusEvents, eq(reportStatusEvents.id, resolutionFeedback.resolutionEventId))
+      .where(inList(reportStatusEvents.reportId, ids)),
   ]);
 
-  // Verdicts belong to the latest resolution of a report that is resolved right now.
+  // Verdicts count for the latest resolution of a report that is resolved right now; those of
+  // earlier resolutions were read too and are left out below.
   const resolutionOf = new Map<string, number>();
   for (const e of events) if (e.toStatus === "resolved") resolutionOf.set(e.reportId, e.id);
   const resolved = new Set(rows.filter((r) => r.status === "resolved").map((r) => r.id));
-  const resolutionIds = [...resolutionOf].filter(([reportId]) => resolved.has(reportId)).map(([, eventId]) => eventId);
-  const feedback = resolutionIds.length
-    ? await db.select().from(resolutionFeedback).where(inList(resolutionFeedback.resolutionEventId, resolutionIds))
-    : [];
 
   const orgById = new Map(orgs.map((o) => [o.id, o]));
   const unitSlug = new Map(units.map((u) => [u.id, u.slug]));

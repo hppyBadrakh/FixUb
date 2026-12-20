@@ -18,7 +18,7 @@ export const fakeBucket: PhotoBucket = {
   },
   async get(key) {
     const bytes = bucketObjects.get(key);
-    return bytes ? { arrayBuffer: async () => bytes.slice().buffer } : null;
+    return bytes ? { body: new Blob([bytes.slice()]).stream(), size: bytes.length } : null;
   },
   async delete(key) {
     bucketObjects.delete(key);

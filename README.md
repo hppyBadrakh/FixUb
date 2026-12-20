@@ -80,7 +80,7 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 
 ```
 Screen → useStore().act.x() → server action → Zod → getActor() → rules → D1 (one atomic batch)
-Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
+Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s or 60 s) ← shared cache (public lists) ← D1
 ```
 
 **Every screen reads `useStore().state` and writes through `useStore().act`**
@@ -88,7 +88,8 @@ Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
 
 - **Reading.** `state` is put together from `/api/v1`: the public reports, plus
   what the signed-in user may see on top (their own reports, their organization's queue, or
-  everything for an admin), re-read every 15 seconds. The server cuts each report down to what
+  everything for an admin). The list a role is waiting for is re-read every 15 seconds, the
+  public list and the organizations once a minute. The server cuts each report down to what
   the caller may see (`src/server/queries/reports.ts`): other people are never identified, the
   internal priority note is only for admins and assigned staff, flags only for admins.
 - **Writing.** `await act.setPriority(report.id, "high", note)` returns `{ ok: true }` or
@@ -143,6 +144,14 @@ The building blocks (all owned by A):
   `requireOrgMember(actor, organizationId)` (admins pass; other organizations get *not found*, so
   they can't learn what another organization holds), and `{ manager: true }` for close / reopen.
 - **`api(fn)`** (`src/server/api.ts`) wraps a `GET` handler: `{ data }` on success, `{ error: { code, message } }` otherwise.
+- **`api(fn, { shared: request })`**: for an answer that is the same for everyone. It is kept for
+  30 s in the Cloudflare data center that served it (`src/server/shared-cache.ts`), so visitors
+  share one database read. Cloudflare does not do this by itself for a Worker, whatever
+  `Cache-Control` says. Two rules: the handler never reads the session, and every action that
+  changes what the answer shows calls `w.afterCommit(() => purgeShared("reports"))` (or
+  `"categories"`, `"organizations"`). A purge reaches only the data center it ran in; the others
+  catch up within 30 s. The `X-Fixub-Cache: HIT` or `MISS` header shows what happened. There is no such cache in
+  `npm run dev` or `next start`: use `npm run preview` to try it.
 - **`action(schema, input, fn)`** (`src/server/action.ts`) wraps a server action: Zod validation,
   database, and `{ ok: false, error }` with a code the screens have a text for.
 - **`AppError`** (`src/server/errors.ts`): `throw new AppError("not_found")` anywhere on the server.
@@ -218,7 +227,9 @@ Photos are stored in Cloudflare R2 (the Worker binding `PHOTOS`), with one row p
    `changeStatus`. Both refuse a photo someone else uploaded or one that is already used.
 3. **Show**: `<img src={photoUrl(id)} />`, which is `GET /api/v1/photos/{id}`. Everyone can see
    the photos of a visible report. A photo that isn't attached yet, or belongs to a hidden report,
-   is only served to its uploader and to admins; everyone else gets 404.
+   is only served to its uploader and to admins; everyone else gets 404. The browser keeps a photo
+   for an hour and then asks again with its `ETag`; the answer is 304, without the bytes, as long
+   as that person may still see it.
 
 `npm run dev` uses a simulated bucket on your disk (`.wrangler/`), so uploads work locally with
 no Cloudflare account, and never touch the real bucket. Production uses the R2 bucket
@@ -587,7 +598,7 @@ Backups are D1's:
 
 | Limit | Free | Why it matters here |
 | --- | --- | --- |
-| Cloudflare Workers requests | 100,000 a day | An open console tab re-reads its lists every 15 s (about 6 requests): roughly 35,000 requests in a working day **per person**. A visitor's tab re-reads once a minute. Three staff with the console open all day use the whole allowance. The paid plan ($5 a month) includes 10 million requests a month |
+| Cloudflare Workers requests | 100,000 a day | Every poll is a request. An open console tab makes 11–20 a minute (its queue, the activity feed and the overview every 15 s, the rest once a minute): 5,000–10,000 in an 8-hour day **per person**. A signed-in citizen's tab makes 8 a minute, a visitor's 2. About ten consoles open all day use the whole allowance. A hit in the shared cache saves the database, not the request. The paid plan ($5 a month) includes 10 million requests a month |
 | Worker size | 3 MB compressed | The Worker is about 2.2 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
 | Worker CPU time | 10 ms per request | Large lists (the admin's, with every report) are the first to hit it. The paid plan allows 30 s |
 | D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | Lists read many rows: an open console polling all day is the first to use the reads. The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
@@ -595,8 +606,9 @@ Backups are D1's:
 
 So before real use: **the Workers paid plan is needed** (it also covers D1's higher limits and 30-day Time Travel).
 
-Measures already in the code: tabs in the background don't poll; only the consoles poll every
-15 s; the public list holds open reports plus the last 90 days and is capped at 1,000; writes
+Measures already in the code: tabs in the background don't poll; only the list a person is waiting
+for is polled every 15 s; the public lists are read from D1 at most once per 30 s in each Cloudflare
+data center (`src/server/shared-cache.ts`); the public list holds open reports plus the last 90 days and is capped at 1,000; writes
 are rate limited per user.
 
 ### Gated deploys and staging

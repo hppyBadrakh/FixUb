@@ -25,6 +25,7 @@ import { isPublic } from "@/server/queries/reports";
 import { rateLimit } from "@/server/rate-limit";
 import { expectUnchanged, nextReportSeq, readReport, requestUuid } from "@/server/report-rules";
 import { createReportSchema, flagSchema, meTooSchema, verdictSchema } from "@/server/schemas";
+import { purgeShared } from "@/server/shared-cache";
 
 const findByRequest = async (db: Db, reporterId: string, requestId: string) =>
   (
@@ -65,6 +66,8 @@ export async function createReport(input: unknown) {
     const report = { id: crypto.randomUUID(), ref: makeRef(await nextReportSeq(db), Date.now()) };
     try {
       await atomically(db, async (w) => {
+        // The public list and the categories' report counts are shared answers (src/server/shared-cache.ts).
+        w.afterCommit(() => purgeShared("reports", "categories"));
         w.add(
           db.insert(reports).values({
             id: report.id,
@@ -104,6 +107,7 @@ export async function toggleMeToo(input: unknown) {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.me_too");
     return atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
       const report = await readReport(db, input.reportId);
       if (!isPublic(report)) throw new AppError("not_found");
       if (report.reporterId === actor.id) throw new AppError("own_report");
@@ -139,6 +143,7 @@ export async function setVerdict(input: unknown) {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.verdict");
     return atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
       const report = await readReport(db, input.reportId);
       if (!isPublic(report) && report.reporterId !== actor.id) throw new AppError("not_found");
       if (report.status !== "resolved") throw new AppError("not_resolved");
@@ -228,6 +233,7 @@ export async function flagReport(input: unknown) {
         // A second flag from the same person breaks the UNIQUE (report, flagger): already_flagged.
         w.add(db.insert(moderationFlags).values({ reportId: report.id, flaggerId: actor.id, reason: input.reason, details: input.details || null }));
         if (autoHidden) {
+          w.afterCommit(() => purgeShared("reports"));
           w.add(db.update(reports).set({ visibility: "hidden", updatedAt: new Date() }).where(eq(reports.id, report.id)));
           w.add(
             db.insert(auditEvents).values({ actorId: null, action: "report.hide", targetType: "report", targetId: report.id, metadata: { automatic: true, openFlags: open + 1 } }),
