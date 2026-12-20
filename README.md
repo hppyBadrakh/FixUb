@@ -592,10 +592,20 @@ Both are read-only and signed out, and both send the header `X-Synthetic-Traffic
   5,000) and stops when Cloudflare refuses one, so it is safe on the free plan. The free plan's
   limits are counted per account: a test of the staging site uses up the same day.
 
-On 2026-12-21, with 3 public reports, ubfix.site took 40 requests a second (about 800 visitors at
-the same time) with no failures and 95% answered within 217 ms. That was one computer in
-Ulaanbaatar for 50 seconds. It says nothing about the consoles, or about the site with hundreds of
-reports.
+Results on ubfix.site with 3 public reports, the same 771 requests before and after the shared
+cache (`src/server/shared-cache.ts`) went live on 2026-12-21. Nothing failed and no limit was found:
+
+| | Before | After |
+| --- | --- | --- |
+| At 40 requests a second (about 800 visitors at the same time): p50 / p95 | 109 / 217 ms | 17 / 26 ms |
+| Public report list, p50 | 202 ms | 17 ms |
+| D1 queries | about 2,980 | about 90 |
+| D1 rows read | about 31,000 | about 870 |
+
+That was one computer in Ulaanbaatar for 50 seconds, so every request shared one cache: close to the
+best case. It says nothing about the consoles, whose lists are not cached, or about the site with
+hundreds of reports. The daily allowance is the real limit: 40 requests a second use up the free
+plan's 100,000 in about 42 minutes.
 
 ### Backups
 
