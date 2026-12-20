@@ -145,25 +145,30 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
   const sessionUser = me.data?.user ?? null;
   const user = useMemo<User | null>(() => (sessionUser ? toUser(sessionUser) : null), [sessionUser]);
 
-  /* ---- The lists come from /api/v1 and are re-read every 15 s ---- */
+  /* ---- The lists come from /api/v1. What this role is waiting for is re-read every 15 s,
+     the rest once a minute: every poll is a Worker request, and the free plan has 100,000 a day. ---- */
   const role = user?.role;
   const isStaff = role === "org_staff" || role === "org_manager";
-  // The consoles need every list fresh. For everyone else the big public list is re-read once a
-  // minute (their own reports, below, stay at 15 s): most traffic is visitors looking at the map.
-  const calm = role === "admin" || isStaff ? undefined : { refreshInterval: PUBLIC_REFRESH_MS };
+  const isAdmin = role === "admin";
+  // The admin list is built for the admin as the viewer, so it already has their own reports and
+  // answers in it; everyone else asks for those separately.
+  const ownLists = !!role && !isAdmin;
+  // Once a minute for everyone: the consoles work on their own queue, which replaces these entries.
+  const calm = { refreshInterval: PUBLIC_REFRESH_MS };
   const publicReports = useLiveApi<ReportsResponse>(on ? "/api/v1/reports" : null, calm);
-  const myReports = useLiveApi<ReportsResponse>(role ? "/api/v1/reports?mine=1" : null);
+  const myReports = useLiveApi<ReportsResponse>(ownLists ? "/api/v1/reports?mine=1" : null);
   // The public list is the same for everyone (so a cache can keep it); this is the signed-in
-  // user's own "me too" and "is it fixed?" answers, put back on top of it below.
-  const mySignals = useLiveApi<MySignalsResponse>(role ? "/api/v1/me/signals" : null);
+  // user's own "me too" and "is it fixed?" answers, put back on top of it below. Only their own
+  // actions change them, and those re-read everything (`refresh`).
+  const mySignals = useLiveApi<MySignalsResponse>(ownLists ? "/api/v1/me/signals" : null, calm);
   const staffReports = useLiveApi<ReportsResponse>(isStaff ? "/api/v1/staff/reports" : null);
-  const adminReports = useLiveApi<ReportsResponse>(role === "admin" ? "/api/v1/admin/reports" : null);
+  const adminReports = useLiveApi<ReportsResponse>(isAdmin ? "/api/v1/admin/reports" : null);
   const organizations = useLiveApi<OrganizationsResponse>(on ? "/api/v1/organizations" : null, calm);
   // Not polled: the categories editor reads the same data and must not change under the admin's hands.
   const categories = useApi<CategoriesResponse>(on ? "/api/v1/categories" : null);
-  const staff = useApi<StaffResponse>(role === "admin" ? "/api/v1/admin/users" : null);
+  const staff = useApi<StaffResponse>(isAdmin ? "/api/v1/admin/users" : null);
   // The activity feed exists only in the consoles: everything for admins, their own organization for staff.
-  const activity = useLiveApi<ActivityResponse>(role === "admin" ? "/api/v1/admin/activity?limit=200" : isStaff ? "/api/v1/staff/activity?limit=200" : null);
+  const activity = useLiveApi<ActivityResponse>(isAdmin ? "/api/v1/admin/activity?limit=200" : isStaff ? "/api/v1/staff/activity?limit=200" : null);
 
   const state = useMemo<AppState>(() => {
     // Each list is what its endpoint lets this user see. A later list knows more about a report
@@ -198,10 +203,10 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
     answered(publicReports) &&
     answered(organizations) &&
     answered(categories) &&
-    answered(myReports, !!role) &&
-    answered(mySignals, !!role) &&
+    answered(myReports, ownLists) &&
+    answered(mySignals, ownLists) &&
     answered(staffReports, isStaff) &&
-    answered(adminReports, role === "admin");
+    answered(adminReports, isAdmin);
 
   // Reads everything from the server again: after a write, and when the signed-in user changes.
   const { mutate: mutateCache } = useSWRConfig();

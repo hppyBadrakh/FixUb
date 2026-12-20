@@ -9,6 +9,7 @@ import { atomically } from "@/server/atomic";
 import { withDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { attachCompletionPhoto, attachReportPhotos, PHOTO_MAX_BYTES, readJpegSize, storePhoto } from "@/server/photos";
+import { countRoundTrips } from "./helpers/round-trips";
 import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { bucketObjects, cleanUpPhotos, jpeg, publicPhoto, r2, rememberPhoto, uploadedBy } from "./helpers/photos";
 import { cleanUpReports, makeReport } from "./helpers/reports";
@@ -36,8 +37,8 @@ async function post(persona: Persona, body: BodyInit, headers: Record<string, st
   return { status: res.status, ...json };
 }
 
-const get = (persona: Persona, id: string) =>
-  as(persona, () => servePhoto(new Request(`http://localhost:3000/api/v1/photos/${id}`), { params: Promise.resolve({ id }) }));
+const get = (persona: Persona, id: string, headers: Record<string, string> = {}) =>
+  as(persona, () => servePhoto(new Request(`http://localhost:3000/api/v1/photos/${id}`, { headers }), { params: Promise.resolve({ id }) }));
 
 async function refusalOf(promise: Promise<unknown>): Promise<string | null> {
   try {
@@ -127,6 +128,36 @@ describe("who can see a photo", () => {
       expect((await get("admin", photoId)).status).toBe(200);
     } finally {
       await setVisibility("visible");
+    }
+  });
+
+  it("looks up who is asking only when the photo isn't public", async () => {
+    const { photoId } = await publicPhoto();
+    const loose = await uploadedBy("citizen");
+    expect((await countRoundTrips(() => get("citizen", photoId))).trips).toBe(1);
+    expect((await countRoundTrips(() => get("citizen", loose))).trips).toBeGreaterThan(1);
+  });
+
+  it("answers 304 to a browser that has the photo, but only while that person may see it", async () => {
+    const { photoId, reportId } = await publicPhoto();
+    const first = await get("otherCitizen", photoId);
+    const etag = first.headers.get("etag")!;
+    expect(etag).toBeTruthy();
+    expect(first.headers.get("content-length")).toBe(String((await first.arrayBuffer()).byteLength));
+
+    for (const sent of [etag, `W/${etag}`, `"something-else", ${etag}`]) {
+      const again = await get("otherCitizen", photoId, { "If-None-Match": sent });
+      expect(again.status, sent).toBe(304);
+      expect(again.headers.get("cache-control")).toBe("private, max-age=3600");
+      expect(await again.text()).toBe("");
+    }
+    expect((await get("otherCitizen", photoId, { "If-None-Match": '"something-else"' })).status).toBe(200);
+
+    await withDb((db) => db.update(reports).set({ visibility: "hidden" }).where(eq(reports.id, reportId)));
+    try {
+      expect((await get("otherCitizen", photoId, { "If-None-Match": etag })).status).toBe(404);
+    } finally {
+      await withDb((db) => db.update(reports).set({ visibility: "visible" }).where(eq(reports.id, reportId)));
     }
   });
 

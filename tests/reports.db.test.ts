@@ -400,7 +400,7 @@ describe("shared caching", () => {
   afterAll(signOutEveryone);
 
   const cacheOf = async (persona: Persona, handler: () => Promise<Response> | Response) => (await as(persona, async () => handler())).headers.get("Cache-Control");
-  const SHARED = "public, s-maxage=30, stale-while-revalidate=60";
+  const SHARED = "public, s-maxage=30";
 
   it("lets a shared cache keep the lists that are the same for everyone", async () => {
     for (const persona of ["signedOut", "citizen", "admin"] as const) {
@@ -408,8 +408,8 @@ describe("shared caching", () => {
     }
     expect(await cacheOf("signedOut", () => listReports(new Request("http://localhost:3000/api/v1/reports?ref=FX-26-00001")))).toBe(SHARED);
     expect(await cacheOf("signedOut", () => statisticsRoute(new Request("http://localhost:3000/api/v1/statistics")))).toBe(SHARED);
-    expect(await cacheOf("signedOut", () => organizationsRoute())).toBe(SHARED);
-    expect(await cacheOf("signedOut", () => categoriesRoute())).toBe(SHARED);
+    expect(await cacheOf("signedOut", () => organizationsRoute(new Request("http://localhost:3000/api/v1/organizations")))).toBe(SHARED);
+    expect(await cacheOf("signedOut", () => categoriesRoute(new Request("http://localhost:3000/api/v1/categories")))).toBe(SHARED);
   });
 
   it("answers a signed-in reader and a visitor with the same public list", async () => {
