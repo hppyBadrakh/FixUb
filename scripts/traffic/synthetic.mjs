@@ -94,8 +94,8 @@ console.log(`synthetic traffic → ${base}  requests=${total} concurrency=${conc
 const list = await get("/api/v1/reports");
 const cats = await get("/api/v1/categories");
 let reports = [], categories = [];
-try { reports = JSON.parse(list.body).reports ?? []; } catch {}
-try { categories = (JSON.parse(cats.body).categories ?? []).map((c) => c.id ?? c.slug).filter(Boolean); } catch {}
+try { reports = JSON.parse(list.body).data.reports ?? []; } catch {}
+try { categories = (JSON.parse(cats.body).data.categories ?? []).map((c) => c.id ?? c.slug).filter(Boolean); } catch {}
 console.log(`known: ${reports.length} reports, ${categories.length} categories`);
 
 const queue = buildQueue(reports, categories);

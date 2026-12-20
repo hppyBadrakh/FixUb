@@ -27,7 +27,8 @@
     "db:reset": "tsx scripts/db/reset.ts",
     "db:import-neon": "tsx scripts/db/import-neon.ts",
     "db:go-live": "tsx scripts/db/go-live.ts",
-    "push:keys": "tsx scripts/push/keys.mts"
+    "push:keys": "tsx scripts/push/keys.mts",
+    "traffic:ramp": "node scripts/traffic/ramp.mjs"
   },
   "dependencies": {
     "better-auth": "^1.7.25",
