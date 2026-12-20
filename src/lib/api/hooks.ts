@@ -25,7 +25,7 @@ import { LIVE_DATA_EVENT, SAVED_DATA_EVENT } from "@/lib/pwa";
 import type { ApiEnvelope } from "./types";
 
 export const LIVE_REFRESH_MS = 15_000;
-/** How often visitors and citizens re-read the public list. */
+/** How often everyone re-reads what can wait: the public list, the organizations. */
 export const PUBLIC_REFRESH_MS = 60_000;
 
 export class ApiError extends Error {

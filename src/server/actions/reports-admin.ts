@@ -13,6 +13,7 @@ import { followersOf, notify, staffOf } from "@/server/notifications";
 import { attachCompletionPhoto } from "@/server/photos";
 import { rateLimit } from "@/server/rate-limit";
 import { expectUnchanged, readReport } from "@/server/report-rules";
+import { purgeShared } from "@/server/shared-cache";
 import { assignSchema, changeStatusSchema, setPrioritySchema } from "@/server/schemas";
 
 /** Admin only: set or change the official priority. The note is internal and never public. */
@@ -21,6 +22,7 @@ export async function setPriority(input: unknown) {
     const admin = requireRole(await getActor(db), "admin");
     await rateLimit(db, admin, "console.write");
     await atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
       const report = await readReport(db, input.reportId);
       const now = new Date();
       // Whether this is the first decision (the review) is read from the snapshot: guard it.
@@ -56,6 +58,7 @@ export async function assignReport(input: unknown) {
     const admin = requireRole(await getActor(db), "admin");
     await rateLimit(db, admin, "console.write");
     await atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
       const report = await readReport(db, input.reportId);
       const [org] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, input.organizationId));
       if (!org) throw new AppError("not_found");
@@ -106,6 +109,7 @@ export async function changeStatus(input: unknown) {
     const actor = requireRole(await getActor(db), "org_staff", "org_manager", "admin");
     await rateLimit(db, actor, "console.write");
     await atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
       const report = await readReport(db, input.reportId);
       // Staff of another organization get `not_found`: they must not learn the report exists.
       requireOrgMember(actor, report.organizationId);

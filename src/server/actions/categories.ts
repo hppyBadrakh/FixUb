@@ -21,6 +21,7 @@ import { getActor, requireRole } from "@/server/actor";
 import { atomically } from "@/server/atomic";
 import { AppError, constraintKind } from "@/server/errors";
 import { rateLimit } from "@/server/rate-limit";
+import { purgeShared } from "@/server/shared-cache";
 
 /* 1. Zod: one schema per action. The limits match the CHECK constraints in src/db/schema.ts. */
 const slug = z.string().regex(/^[a-z0-9_-]{1,60}$/);
@@ -56,6 +57,8 @@ export async function saveCategories(input: unknown) {
     /* 4. One batch: either the whole tree is saved or nothing changes. */
     try {
       await atomically(db, async (w) => {
+        // The tree is a shared answer (src/server/shared-cache.ts): the next read must be the new one.
+        w.afterCommit(() => purgeShared("categories", "organizations"));
         // "Can't remove what reports use." The foreign keys enforce it too (caught below);
         // checking first gives the precise error without relying on a failed statement.
         const used = await db

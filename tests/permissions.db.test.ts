@@ -3,6 +3,7 @@
 // as a visitor, a citizen, staff, a manager and an admin. Who may do what is in permission-matrix.ts.
 import { afterAll, describe, expect, it } from "vitest";
 import type { ActionResult } from "@/server/action";
+import { SHARED_CACHE } from "@/server/shared-cache";
 import { as, EVERYONE, ROLE_PERSONA, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpPhotos } from "./helpers/photos";
 import { cleanUpReports } from "./helpers/reports";
@@ -130,7 +131,7 @@ describe("GET endpoints refuse the wrong role", () => {
             return;
           }
           // Only a success of a shared route may be cached; a refusal never is.
-          expect(res.headers.get("cache-control")).toBe(allowed && rule.shared ? "public, s-maxage=30, stale-while-revalidate=60" : "no-store");
+          expect(res.headers.get("cache-control")).toBe(allowed && rule.shared ? SHARED_CACHE : "no-store");
           const body = (await res.json()) as { data?: unknown; error?: { code: string } };
           if (allowed) expect(body.data).toBeDefined();
           else expect(body.error?.code).toBe(persona === "signedOut" ? "signed_out" : "forbidden");

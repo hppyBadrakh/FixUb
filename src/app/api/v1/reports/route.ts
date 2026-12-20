@@ -11,9 +11,9 @@
 // by reference and at GET /api/v1/reports/{id}.
 //
 // Everyone gets public reports only (see wherePublic), and the answer is the same for everyone:
-// nobody is identified in it (see queries/reports.ts) and the session is not read, so a shared cache
-// may keep it for 30 s. What the signed-in user said about these reports (their "me too" and "is it
-// fixed?" answers) is at GET /api/v1/me/signals; `?mine=1` is never cached.
+// nobody is identified in it (see queries/reports.ts) and the session is not read, so it is kept
+// for 30 s (src/server/shared-cache.ts). What the signed-in user said about these reports (their
+// "me too" and "is it fixed?" answers) is at GET /api/v1/me/signals; `?mine=1` is never cached.
 import { and, eq, gte, inArray, or, type SQL } from "drizzle-orm";
 import * as z from "zod";
 import { reports } from "@/db/schema";
@@ -58,8 +58,9 @@ const querySchema = z.object({
 
 export async function GET(request: Request) {
   // `?mine=1` is one person's list; everything else is the same for every visitor, so it never
-  // reads the session and a shared cache may keep it (see SHARED_CACHE in src/server/api.ts).
-  const mine = new URL(request.url).searchParams.get("mine") === "1";
+  // reads the session and is kept for 30 s (src/server/shared-cache.ts). Any `mine` at all in the
+  // address keeps the answer out of that cache, whatever its value or how often it is given.
+  const mine = new URL(request.url).searchParams.has("mine");
   return api<ReportsResponse>(
     () =>
       withDb(async (db) => {
@@ -77,6 +78,6 @@ export async function GET(request: Request) {
         if (q.category) filters.push(whereCategory(q.category));
         return { reports: await loadReports(db, actor, and(...filters)) };
       }),
-    { shared: !mine },
+    { shared: !mine && request },
   );
 }
