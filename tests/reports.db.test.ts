@@ -4,13 +4,18 @@ import { GET as adminReports } from "@/app/api/v1/admin/reports/route";
 import { GET as notificationsRoute } from "@/app/api/v1/notifications/route";
 import { GET as servePhoto } from "@/app/api/v1/photos/[id]/route";
 import { GET as listReports } from "@/app/api/v1/reports/route";
+import { GET as signalsRoute } from "@/app/api/v1/me/signals/route";
+import { GET as categoriesRoute } from "@/app/api/v1/categories/route";
+import { GET as organizationsRoute } from "@/app/api/v1/organizations/route";
+import { GET as statisticsRoute } from "@/app/api/v1/statistics/route";
 import { GET as staffReports } from "@/app/api/v1/staff/reports/route";
 import { and, eq } from "drizzle-orm";
 import { GET as oneReport } from "@/app/api/v1/reports/[id]/route";
 import { auditEvents, counters, notifications, organizations, reportImages, reports as reportsTable, reportStatusEvents, users } from "@/db/schema";
 import { whereInBox } from "@/server/queries/reports";
 import { CONSENT_VERSION } from "@/lib/meta";
-import type { AppNotification, NotificationsResponse } from "@/lib/api/types";
+import { withMySignals } from "@/lib/my-signals";
+import type { AppNotification, MySignalsResponse, NotificationsResponse } from "@/lib/api/types";
 import type { Report, StatusTimelineEvent } from "@/lib/types";
 import { acceptTerms, markNotificationsRead } from "@/server/actions/account";
 import { saveCategories } from "@/server/actions/categories";
@@ -40,6 +45,13 @@ async function read(persona: Persona, handler: Handler | (() => Promise<Response
 }
 const find = async (persona: Persona, handler: Parameters<typeof read>[1], id: string, query = "") =>
   (await read(persona, handler, query)).find((r) => r.id === id);
+
+/** The persona's own "me too" and verdict answers (GET /api/v1/me/signals). */
+async function signals(persona: Persona): Promise<MySignalsResponse> {
+  const res = await as(persona, () => signalsRoute());
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { data: MySignalsResponse }).data;
+}
 
 /** What the bell shows this persona about one report. */
 async function bell(persona: Persona, reportId?: string): Promise<{ unread: number; about: AppNotification[] }> {
@@ -94,8 +106,9 @@ describe("creating a report", () => {
     expect(asVisitor!.timeline).toMatchObject([{ type: "status", from: null, to: "reported", actorKind: "citizen" }]);
     expect(JSON.stringify(asVisitor)).not.toContain(PERSONAS.citizen);
 
-    expect((await find("citizen", listReports, id))!.reporterId).toBe(PERSONAS.citizen);
-    expect(await find("citizen", listReports, id, "?mine=1")).toBeDefined();
+    // The public list is the same for everyone, signed in or not; the reporter's own list knows who they are.
+    expect((await find("citizen", listReports, id))!.reporterId).toBeNull();
+    expect((await find("citizen", listReports, id, "?mine=1"))!.reporterId).toBe(PERSONAS.citizen);
     expect(await find("otherCitizen", listReports, id, "?mine=1")).toBeUndefined();
   });
 
@@ -250,10 +263,14 @@ describe("the full loop: report → priority → assign → resolve → confirm"
     ok(await as("otherCitizen", () => setVerdict({ reportId: id, verdict: "not_fixed" })));
     ok(await as("otherCitizen", () => setVerdict({ reportId: id, verdict: "fixed" }))); // changed their mind
 
-    expect((await find("citizen", listReports, id))!.feedback).toEqual(
-      expect.arrayContaining([{ userId: PERSONAS.citizen, verdict: "fixed" }, { userId: "", verdict: "fixed" }]),
-    );
+    // Nobody is named in the public list, whoever asks; the viewer's own answer is in their signals.
+    expect((await find("citizen", listReports, id))!.feedback).toEqual([{ userId: "", verdict: "fixed" }, { userId: "", verdict: "fixed" }]);
     expect((await find("signedOut", listReports, id))!.feedback).toEqual([{ userId: "", verdict: "fixed" }, { userId: "", verdict: "fixed" }]);
+    expect((await signals("citizen")).verdicts[id]).toBe("fixed");
+    expect((await signals("otherCitizen")).verdicts[id]).toBe("fixed");
+    expect((await signals("admin")).verdicts[id]).toBeUndefined();
+    const mine = withMySignals((await find("citizen", listReports, id))!, PERSONAS.citizen, await signals("citizen"));
+    expect(mine.feedback).toEqual(expect.arrayContaining([{ userId: PERSONAS.citizen, verdict: "fixed" }, { userId: "", verdict: "fixed" }]));
 
     ok(await as("otherCitizen", () => setVerdict({ reportId: id, verdict: null })));
     expect((await find("signedOut", listReports, id))!.feedback).toHaveLength(1);
@@ -336,7 +353,7 @@ describe("status changes at the same moment", () => {
     try {
       mine = await as("roadStaff", () => changeStatus({ reportId: id, to: "investigating", version: 1 }));
       // The other call's batch and this call's first one. Its second run stopped at the version.
-      expect(batches).toHaveBeenCalledTimes(2);
+      expect(batches.writes).toBe(2);
     } finally {
       batches.mockRestore();
     }
@@ -351,7 +368,7 @@ describe("status changes at the same moment", () => {
     try {
       ok(await as("roadStaff", () => changeStatus({ reportId: id, to: "investigating", version: 1 })));
       // The me too's batch and the status change's, saved at the first try.
-      expect(batches).toHaveBeenCalledTimes(2);
+      expect(batches.writes).toBe(2);
     } finally {
       batches.mockRestore();
     }
@@ -379,6 +396,41 @@ describe("status changes at the same moment", () => {
   });
 });
 
+describe("shared caching", () => {
+  afterAll(signOutEveryone);
+
+  const cacheOf = async (persona: Persona, handler: () => Promise<Response> | Response) => (await as(persona, async () => handler())).headers.get("Cache-Control");
+  const SHARED = "public, s-maxage=30";
+
+  it("lets a shared cache keep the lists that are the same for everyone", async () => {
+    for (const persona of ["signedOut", "citizen", "admin"] as const) {
+      expect(await cacheOf(persona, () => listReports(new Request("http://localhost:3000/api/v1/reports")))).toBe(SHARED);
+    }
+    expect(await cacheOf("signedOut", () => listReports(new Request("http://localhost:3000/api/v1/reports?ref=FX-26-00001")))).toBe(SHARED);
+    expect(await cacheOf("signedOut", () => statisticsRoute(new Request("http://localhost:3000/api/v1/statistics")))).toBe(SHARED);
+    expect(await cacheOf("signedOut", () => organizationsRoute(new Request("http://localhost:3000/api/v1/organizations")))).toBe(SHARED);
+    expect(await cacheOf("signedOut", () => categoriesRoute(new Request("http://localhost:3000/api/v1/categories")))).toBe(SHARED);
+  });
+
+  it("answers a signed-in reader and a visitor with the same public list", async () => {
+    const id = await makeReport();
+    const asVisitor = await read("signedOut", listReports);
+    const asCitizen = await read("citizen", listReports);
+    const asAdmin = await read("admin", listReports);
+    expect(asCitizen).toEqual(asVisitor);
+    expect(asAdmin).toEqual(asVisitor);
+    expect(asVisitor.some((r) => r.id === id)).toBe(true);
+  });
+
+  it("never lets a shared cache keep one person's list, an error, or their signals", async () => {
+    expect(await cacheOf("citizen", () => listReports(new Request("http://localhost:3000/api/v1/reports?mine=1")))).toBe("no-store");
+    expect(await cacheOf("signedOut", () => listReports(new Request("http://localhost:3000/api/v1/reports?mine=1")))).toBe("no-store");
+    expect(await cacheOf("signedOut", () => listReports(new Request("http://localhost:3000/api/v1/reports?bbox=nonsense")))).toBe("no-store");
+    expect(await cacheOf("citizen", () => signalsRoute())).toBe("no-store");
+    expect((await as("signedOut", () => signalsRoute())).status).toBe(401);
+  });
+});
+
 describe("me too", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
@@ -388,11 +440,17 @@ describe("me too", () => {
     expect(ok(await as("citizen", () => toggleMeToo({ reportId: id })))).toMatchObject({ confirmed: true });
     ok(await as("roadStaff", () => toggleMeToo({ reportId: id })));
 
-    expect((await find("citizen", listReports, id))!.confirmations).toEqual([PERSONAS.citizen, ""]);
+    // The public list holds only the count; who confirmed what is the viewer's own signals.
+    expect((await find("citizen", listReports, id))!.confirmations).toEqual(["", ""]);
     expect((await find("signedOut", listReports, id))!.confirmations).toEqual(["", ""]);
+    expect((await signals("citizen")).confirmed).toContain(id);
+    expect((await signals("otherCitizen")).confirmed).not.toContain(id);
+    const mine = withMySignals((await find("citizen", listReports, id))!, PERSONAS.citizen, await signals("citizen"));
+    expect(mine.confirmations).toEqual([PERSONAS.citizen, ""]);
 
     expect(ok(await as("citizen", () => toggleMeToo({ reportId: id })))).toMatchObject({ confirmed: false });
     expect((await find("citizen", listReports, id))!.confirmations).toEqual([""]);
+    expect((await signals("citizen")).confirmed).not.toContain(id);
   });
 
   it("parallel me too from two people counts 2", async () => {

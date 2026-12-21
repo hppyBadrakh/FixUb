@@ -80,7 +80,7 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 
 ```
 Screen → useStore().act.x() → server action → Zod → getActor() → rules → D1 (one atomic batch)
-Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
+Screen ← useStore().state ← GET /api/v1/... (SWR: polled, or after a change in the consoles) ← shared cache (public lists) ← D1
 ```
 
 **Every screen reads `useStore().state` and writes through `useStore().act`**
@@ -88,7 +88,9 @@ Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
 
 - **Reading.** `state` is put together from `/api/v1`: the public reports, plus
   what the signed-in user may see on top (their own reports, their organization's queue, or
-  everything for an admin), re-read every 15 seconds. The server cuts each report down to what
+  everything for an admin). A citizen's own reports are re-read every 15 seconds, the public list
+  and the organizations once a minute. A console asks every 15 seconds whether anything changed and
+  reads its lists again only then (see `recordChange` below). The server cuts each report down to what
   the caller may see (`src/server/queries/reports.ts`): other people are never identified, the
   internal priority note is only for admins and assigned staff, flags only for admins.
 - **Writing.** `await act.setPriority(report.id, "high", note)` returns `{ ok: true }` or
@@ -101,6 +103,7 @@ Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s) ← D1
 | `GET /api/v1/reports/{id}` | everyone | One report; a hidden one only for its reporter, admins and assigned staff |
 | `GET /api/v1/admin/reports` | admin | Every report, with flags and internal notes. `?status=`, `?priority=` (incl. `pending`), `?category=`, `?organizationId=org-road\|none`, `?sort=priority\|oldest\|newest`, `?limit=` |
 | `GET /api/v1/staff/reports` | staff, manager | Reports assigned to their organization; same filters |
+| `GET /api/v1/changes` | admin, staff, manager | One number that goes up with every change a console shows; the lists carry the number they were read at |
 | `GET /api/v1/organizations`, `/categories` | everyone | Organizations with units; the category tree |
 | `GET /api/v1/admin/users` | admin | Who works for which organization |
 | `GET /api/v1/admin/accounts` | admin | Everyone who has signed in, with their access (`?q=` searches name and email) |
@@ -143,6 +146,19 @@ The building blocks (all owned by A):
   `requireOrgMember(actor, organizationId)` (admins pass; other organizations get *not found*, so
   they can't learn what another organization holds), and `{ manager: true }` for close / reopen.
 - **`api(fn)`** (`src/server/api.ts`) wraps a `GET` handler: `{ data }` on success, `{ error: { code, message } }` otherwise.
+- **`api(fn, { shared: request })`**: for an answer that is the same for everyone. It is kept for
+  30 s in the Cloudflare data center that served it (`src/server/shared-cache.ts`), so visitors
+  share one database read. Cloudflare does not do this by itself for a Worker, whatever
+  `Cache-Control` says. Two rules: the handler never reads the session, and every action that
+  changes what the answer shows calls `w.afterCommit(() => purgeShared("reports"))` (or
+  `"categories"`, `"organizations"`). A purge reaches only the data center it ran in; the others
+  catch up within 30 s. The `X-Fixub-Cache: HIT` or `MISS` header shows what happened. There is no such cache in
+  `npm run dev` or `next start`: use `npm run preview` to try it.
+- **`recordChange(db, w)`** (`src/server/changes.ts`): call it in the batch of every action that
+  changes something a console shows (a report, its signals or flags, an organization's name). It adds one
+  to the change number the consoles ask for; without it they show the change up to 30 minutes late.
+  `tests/changes.db.test.ts` runs every action and fails for one that forgets it. An action that
+  no console list shows gets a line in `SILENT` there instead.
 - **`action(schema, input, fn)`** (`src/server/action.ts`) wraps a server action: Zod validation,
   database, and `{ ok: false, error }` with a code the screens have a text for.
 - **`AppError`** (`src/server/errors.ts`): `throw new AppError("not_found")` anywhere on the server.
@@ -153,8 +169,9 @@ The building blocks (all owned by A):
 - **Photos** (`src/server/photos.ts`, `src/lib/api/photos.ts`): see "Photos" below.
 - **`useApi<T>(path)`** (`src/lib/api/hooks.ts`): SWR. Call `mutate()` after a server action.
 - **`useLiveApi<T>(path)`**: the same, re-read every 15 s while the tab is visible. Use it for
-  everything other people change (map, lists, queues, a report's timeline), so a change on one
-  device shows up on every other. `useFreshIds(data?.reports, "updatedAt")`
+  small answers that other people change (a report's timeline, your own reports), so a change on one
+  device shows up on every other. The large lists of the consoles use **`useConsoleApi<T>(path)`**
+  (`src/lib/api/console.ts`) and are read again only after a change. `useFreshIds(data?.reports, "updatedAt")`
   gives the ids that just changed, for the `fx-fresh` highlight (instead of `useStore().freshIds`).
   Don't poll a form the user is editing.
 - **`useStore().server.configured`** tells a screen whether there is a database, for the few
@@ -218,7 +235,9 @@ Photos are stored in Cloudflare R2 (the Worker binding `PHOTOS`), with one row p
    `changeStatus`. Both refuse a photo someone else uploaded or one that is already used.
 3. **Show**: `<img src={photoUrl(id)} />`, which is `GET /api/v1/photos/{id}`. Everyone can see
    the photos of a visible report. A photo that isn't attached yet, or belongs to a hidden report,
-   is only served to its uploader and to admins; everyone else gets 404.
+   is only served to its uploader and to admins; everyone else gets 404. The browser keeps a photo
+   for an hour and then asks again with its `ETag`; the answer is 304, without the bytes, as long
+   as that person may still see it.
 
 `npm run dev` uses a simulated bucket on your disk (`.wrangler/`), so uploads work locally with
 no Cloudflare account, and never touch the real bucket. Production uses the R2 bucket
@@ -274,8 +293,9 @@ time, install the browser: `npx playwright install chromium`.
 
 ## Deploy to Cloudflare Workers
 
-Pushing to `main` deploys through Cloudflare Workers Builds, using the `npm run build` and
-`npx wrangler deploy` commands. `npm run build` runs the OpenNext adapter, which calls
+Pushing to `main` deploys through the gated Deploy workflow (see
+[Gated deploys and staging](#gated-deploys-and-staging); until it is set up, Workers Builds does it),
+which runs the `npm run build` and `npx wrangler deploy` commands. `npm run build` runs the OpenNext adapter, which calls
 `npm run build:next` (plain `next build`) and writes the Worker to `.open-next/`, then copies
 the prerendered pages into the Worker's static assets (`opennextjs-cloudflare populateCache local`).
 
@@ -586,36 +606,89 @@ Backups are D1's:
 
 | Limit | Free | Why it matters here |
 | --- | --- | --- |
-| Cloudflare Workers requests | 100,000 a day | An open console tab re-reads its lists every 15 s (about 6 requests): roughly 35,000 requests in a working day **per person**. A visitor's tab re-reads once a minute. Three staff with the console open all day use the whole allowance. The paid plan ($5 a month) includes 10 million requests a month |
+| Cloudflare Workers requests | 100,000 a day | Every poll is a request. An open console tab makes 6–7 a minute (four of them ask whether anything changed) and 3 more after each change: 3,000–4,000 in an 8-hour day **per person**. A signed-in citizen's tab makes 8 a minute, a visitor's 2. A hit in the shared cache saves the database, not the request. The paid plan ($5 a month) includes 10 million requests a month |
 | Worker size | 3 MB compressed | The Worker is about 2.2 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
 | Worker CPU time | 10 ms per request | Large lists (the admin's, with every report) are the first to hit it. The paid plan allows 30 s |
-| D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | Lists read many rows: an open console polling all day is the first to use the reads. The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
+| D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | **The rows read run out first**, see below. Over the limit every query fails until 00:00 UTC (08:00 in Ulaanbaatar). The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
 | R2 | 10 GB, then paid | Photos live here (`fixub-photos`) |
 
 So before real use: **the Workers paid plan is needed** (it also covers D1's higher limits and 30-day Time Travel).
 
-Measures already in the code: tabs in the background don't poll; only the consoles poll every
-15 s; the public list holds open reports plus the last 90 days and is capped at 1,000; writes
+Count rows, not only requests: a list costs more with every report in it, and D1 counts every row a
+query looks at. Measured on a local D1 with the 32 sample reports, and with copies of them up to 512:
+
+| Rows read | 32 reports | 512 reports |
+| --- | --- | --- |
+| "Has anything changed?" (`/api/v1/changes`) | 4–8 | 4–8 |
+| An admin console reads its lists (queue, activity, overview) | 2,151 | 33,051 |
+| A staff console reads its lists (a third of the reports are theirs) | 807 | 11,802 |
+| The public list, once per 30 s at most in each data center while someone is looking | 731 | 11,126 |
+
+So one open console reads, in an 8-hour day (calculated from these numbers):
+
+| Open for 8 hours | 32 reports | 512 reports |
+| --- | --- | --- |
+| Admin, nothing changes | 73,000 | 730,000 |
+| Admin, 100 changes | 290,000 | 4,000,000 |
+| Staff, 100 changes | 170,000 | 2,000,000 |
+| Admin, when the lists were polled every 15 s (changes or not) | 4,500,000 | 69,000,000 |
+
+With the sample data the free 5 million is enough for more than ten consoles. With about 500 reports
+**one busy admin console uses most of it**, and the public list alone uses all of it in about four
+hours of constant visitors.
+
+Measures already in the code: tabs in the background don't poll; the consoles read their lists only
+after a change (`src/server/changes.ts`) and otherwise every 30 minutes; the public lists are read from D1 at most once per 30 s in each Cloudflare
+data center (`src/server/shared-cache.ts`); the public list holds open reports plus the last 90 days and is capped at 1,000; writes
 are rate limited per user.
 
-### A staging site
+### Gated deploys and staging
 
-Today every merge to `main` goes straight to the live site, after CI (lint, build, the server
-tests and the browser tests). To get a place to try things first:
+`.github/workflows/deploy.yml` replaces Workers Builds as the thing that deploys. After CI is green
+on a push it builds once, applies pending D1 migrations, then runs `wrangler deploy`, so code and
+schema come from the same commit.
 
-1. Create a second D1 database (`npx wrangler d1 create fixub-staging`), add an `env.staging`
-   block to `wrangler.jsonc` whose `d1_databases` entry binds it as `DB` (its `database_name`,
-   `database_id` and `"migrations_dir": "drizzle"`, like `env.dev`), and apply the migrations to
-   it: `npx wrangler d1 migrations apply DB --env staging --remote` (the same form as
-   `db:migrate:dev`; without the `env.staging` block the name does not resolve).
-2. Cloudflare dashboard: create a second Worker (`fixub-staging`) with Workers Builds connected
-   to a `staging` Git branch, the same build and deploy commands, and its own variables:
-   its own D1 binding `DB` (the staging database), `BETTER_AUTH_SECRET` (a new one), `BETTER_AUTH_URL`
-   (its `workers.dev` address), `DEMO_LOGIN=true`. In `wrangler.jsonc` the Worker name and the
-   `WORKER_SELF_REFERENCE` service must then come from the environment being deployed.
-3. Merge to `staging` first, look, then merge to `main`.
+| Branch | Goes to | Gate |
+| --- | --- | --- |
+| `main` | production (`fixub`, D1 `fixub`, R2 `fixub-photos`) | the `production` environment's required reviewers |
+| `staging` | staging (`fixub-staging`, D1 `fixub-staging`, R2 `fixub-photos-staging`) | none |
 
-This is not set up: it needs the two dashboards.
+A production run that waits for approval is skipped if `main` has a newer commit by then, so an
+old commit never replaces a new one. **Migrations run before the new code, so write them to be
+compatible with the previous version** (add columns and tables first, remove them in a later
+release). A run that fails after the migration step leaves the new schema with the old Worker.
+To try something first: push or merge to `staging`, look at the staging site, then merge to `main`.
+Run it by hand from Actions → Deploy → Run workflow (staging, or production from `main`).
+
+**Setup, once, by hand** (nothing here has been applied; until it is, the workflow can't deploy):
+
+1. Cloudflare, staging resources:
+   `npx wrangler d1 create fixub-staging --location apac` and
+   `npx wrangler r2 bucket create fixub-photos-staging`. Put the new database's id in
+   `env.staging.d1_databases[0].database_id` in `wrangler.jsonc` (it is a placeholder now) and commit it.
+2. Cloudflare API tokens (My Profile → API Tokens), one for production and a separate one for
+   staging: the "Edit Cloudflare Workers" template plus *D1: Edit* and *Workers R2 Storage: Edit*.
+   The staging token can be limited to the staging resources. Note the Account ID too.
+3. GitHub → Settings → Environments: create `production` and `staging`.
+   - `production`: tick *Required reviewers* (add yourself and a second person), set *Deployment
+     branches* to `main` only. Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+   - `staging`: *Deployment branches*: `staging`. Secrets: `CLOUDFLARE_API_TOKEN` (the staging
+     token), `CLOUDFLARE_ACCOUNT_ID`. Variable `STAGING_URL` (the `workers.dev` address).
+   - Optional variables on both: `NEXT_PUBLIC_MAP_STYLE_URL` (read at build time), `SITE_URL` (production).
+4. Staging Worker secrets (`npx wrangler secret put <NAME> --env staging`, after the first
+   deploy creates the Worker, or `npx wrangler deploy --env staging` once by hand): a new
+   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the staging address), `DEMO_LOGIN=true`, and
+   VAPID keys if you test push (`npm run push:keys`). Never reuse the production values.
+5. Create the `staging` branch from `main` (`git push origin main:staging`). Protect it like `main`
+   (Settings → Branches), since a push to it deploys.
+6. Switch off Workers Builds for `fixub` (dashboard → Workers → `fixub` → Settings → Builds →
+   Disconnect) in the same moment as the first approved production run; otherwise every merge
+   deploys twice, once without waiting for approval or migrations. Production secrets already in
+   the Worker's settings stay.
+7. Branch protection on `main`: keep requiring the CI jobs; they are what the Deploy workflow waits for.
+8. Migrations that were run by hand with `npm run db:migrate:prod` before a merge are no longer needed;
+   that script still works for emergencies. Roll back with the Deployments tab (code only; D1 is
+   restored with Time Travel, see the runbook).
 
 ### Security
 

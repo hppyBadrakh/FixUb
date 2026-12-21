@@ -8,6 +8,7 @@ import { createDb } from "../src/db/client";
 import { seedDatabase } from "../src/db/seed";
 import { freshDatabase } from "./helpers/d1";
 import { requestHeaders } from "./helpers/request";
+import { observed } from "./helpers/round-trips";
 
 // Variables that are already set (CI) win over the file.
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -40,6 +41,6 @@ vi.mock("next/headers", () => ({ headers: async () => requestHeaders() }));
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: async () => {
     const { fakeBucket, r2 } = await import("./helpers/photos");
-    return { env: { DB: database.d1, ...(r2.bound ? { PHOTOS: fakeBucket } : {}) } };
+    return { env: { DB: observed(database.d1), ...(r2.bound ? { PHOTOS: fakeBucket } : {}) } };
   },
 }));

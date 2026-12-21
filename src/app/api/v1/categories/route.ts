@@ -18,6 +18,7 @@ import { api } from "@/server/api";
 import { withDb } from "@/server/db";
 import { listCategories } from "@/server/queries/categories";
 
-export async function GET() {
-  return api(() => withDb(async (db) => ({ categories: await listCategories(db) })));
+export async function GET(request: Request) {
+  // The same for every visitor, so it is kept for 30 s (src/server/shared-cache.ts). saveCategories purges it.
+  return api(() => withDb(async (db) => ({ categories: await listCategories(db) })), { shared: request });
 }

@@ -14,24 +14,26 @@
 //   ?limit=100                     1 to 1000 (default 1000)
 //   ?cursor=...                    the previous answer's `nextCursor`: the page after it
 //
-// The answer is `{ reports, nextCursor }`; `nextCursor` is null on the last page. Pages follow a
+// The answer is `{ changes, reports, nextCursor }`; `nextCursor` is null on the last page. Pages follow a
 // keyset (the sort key, then created_at and id), so reports created meanwhile never shift them.
 //
 // Admin only: 401 when signed out, 403 for everyone else.
-import type { ReportsResponse } from "@/lib/api/types";
+import type { ConsoleAnswer, ReportsResponse } from "@/lib/api/types";
 import { getActor, requireRole } from "@/server/actor";
 import { api } from "@/server/api";
+import { lastChange } from "@/server/changes";
 import { withDb } from "@/server/db";
 import { parseSearchParams } from "@/server/parse";
 import { loadQueuePage } from "@/server/queries/queues";
 import { queueFiltersSchema } from "@/server/schemas";
 
 export async function GET(request: Request) {
-  return api<ReportsResponse>(() =>
+  return api<ConsoleAnswer<ReportsResponse>>(() =>
     withDb(async (db) => {
-      const admin = requireRole(await getActor(db), "admin");
+      const [actor, changes] = await Promise.all([getActor(db), lastChange(db)]);
+      const admin = requireRole(actor, "admin");
       const filters = parseSearchParams(queueFiltersSchema, request);
-      return loadQueuePage(db, admin, filters);
+      return { changes, ...(await loadQueuePage(db, admin, filters)) };
     }),
   );
 }

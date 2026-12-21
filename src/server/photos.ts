@@ -19,7 +19,7 @@ import { isPublic } from "./queries/reports";
 //   1. the browser sends the JPEG        POST /api/v1/photos        → storePhoto()  → { id }
 //   2. the server action attaches it     createReport / changeStatus → attachReportPhotos() /
 //                                                                      attachCompletionPhoto()
-//   3. anyone who may see the report     GET /api/v1/photos/{id}     → loadPhoto()
+//   3. anyone who may see the report     GET /api/v1/photos/{id}     → findPhoto()
 //
 // Until step 2 only the person who uploaded a photo can see it or attach it.
 
@@ -28,7 +28,7 @@ export const PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 /** The part of Cloudflare's R2Bucket this file uses. */
 export interface PhotoBucket {
   put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  get(key: string): Promise<{ body: ReadableStream; size: number } | null>;
   delete(key: string): Promise<void>;
 }
 
@@ -194,17 +194,20 @@ export async function attachCompletionPhoto(db: Db, w: Writes, actor: { id: stri
 }
 
 /**
- * The bytes of a photo, if this person may see it:
+ * The stored photo, if the person asking may see it:
  * - attached to a public report: everyone, signed in or not;
  * - not attached yet, or on a report that isn't public (hidden, or not reviewed yet where
  *   REVIEW_BEFORE_PUBLIC is on): the uploader and admins.
  * Everything else is `not_found` (404), so a hidden photo can't be told from a missing one.
+ *
+ * `whoAsks` is a function because it costs two or three round trips to D1 and nearly every photo
+ * is public: it is called only for the ones that are not.
  */
-export async function loadPhoto(
+export async function findPhoto(
   db: Db,
-  actor: { id: string; role: string } | null,
+  whoAsks: () => Promise<{ id: string; role: string } | null>,
   id: string,
-): Promise<{ bytes: ArrayBuffer; contentType: string }> {
+): Promise<{ storageKey: string; contentType: string }> {
   if (!UUID.test(id)) throw new AppError("not_found");
   const [photo] = await db
     .select({
@@ -220,10 +223,17 @@ export async function loadPhoto(
   if (!photo) throw new AppError("not_found");
 
   const shown = photo.visibility !== null && isPublic({ visibility: photo.visibility, priority: photo.priority });
-  const isInsider = !!actor && (actor.role === "admin" || actor.id === photo.uploadedBy);
-  if (!shown && !isInsider) throw new AppError("not_found");
+  if (!shown) {
+    const actor = await whoAsks();
+    const isInsider = !!actor && (actor.role === "admin" || actor.id === photo.uploadedBy);
+    if (!isInsider) throw new AppError("not_found");
+  }
+  return { storageKey: photo.storageKey, contentType: photo.contentType };
+}
 
+/** The bytes of a photo from findPhoto(), as a stream: the browser gets the first ones at once. */
+export async function openPhoto(photo: { storageKey: string }): Promise<{ body: ReadableStream; size: number }> {
   const object = await (await photoBucket()).get(photo.storageKey);
   if (!object) throw new AppError("not_found");
-  return { bytes: await object.arrayBuffer(), contentType: photo.contentType };
+  return object;
 }

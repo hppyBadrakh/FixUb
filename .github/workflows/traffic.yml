@@ -12,9 +12,15 @@ on:
     - cron: "23 5 * * *" # daily; the run then waits a random 0-3 h, so the time differs each day
   workflow_dispatch:
     inputs:
+      site_url:
+        description: Site to test (default - the SITE_URL variable, else https://ubfix.site)
+        default: ""
       requests:
-        description: Number of requests (max 200)
-        default: "40"
+        description: Number of requests (max 5000)
+        default: "1000"
+      concurrency:
+        description: Visitors at once (1-20)
+        default: "5"
 
 permissions: {}
 
@@ -27,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      SITE_URL: ${{ vars.SITE_URL || 'https://ubfix.site' }}
+      SITE_URL: ${{ inputs.site_url || vars.SITE_URL || 'https://ubfix.site' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,9 +44,11 @@ jobs:
         run: sleep $(( RANDOM % 10800 ))
       - name: Send the requests
         env:
-          # Scheduled runs vary the volume too: 20-80 requests.
+          # Scheduled runs: 800-1200 requests, 5 visitors at once, each pausing up to 2 s.
           TRAFFIC_REQUESTS: ${{ inputs.requests || '0' }}
+          TRAFFIC_CONCURRENCY: ${{ inputs.concurrency || '5' }}
+          TRAFFIC_MAX_DELAY_MS: "2000"
         run: |
-          if [ "$TRAFFIC_REQUESTS" = "0" ]; then TRAFFIC_REQUESTS=$(( 20 + RANDOM % 61 )); fi
+          if [ "$TRAFFIC_REQUESTS" = "0" ]; then TRAFFIC_REQUESTS=$(( 800 + RANDOM % 401 )); fi
           export TRAFFIC_REQUESTS
           node scripts/traffic/synthetic.mjs

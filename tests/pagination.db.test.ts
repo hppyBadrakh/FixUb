@@ -114,7 +114,7 @@ describe("keyset pagination of the admin queue", () => {
   it("answers an empty page, with no cursor, when nothing matches", async () => {
     const { page: p, status } = await page("admin", adminReports, `q=${token()}&limit=5`);
     expect(status).toBe(200);
-    expect(p).toEqual({ reports: [], nextCursor: null });
+    expect(p).toEqual({ changes: expect.any(Number), reports: [], nextCursor: null });
   });
 
   it("is not shifted by reports that arrive between two pages", async () => {

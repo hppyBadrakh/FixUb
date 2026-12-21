@@ -77,6 +77,23 @@ export interface ReportsResponse {
   nextCursor?: string | null;
 }
 
+/* ---- GET /api/v1/changes ---- */
+
+export interface ChangesResponse {
+  /** Goes up with every write that a console shows (src/server/changes.ts). */
+  changes: number;
+}
+/** What a console endpoint (/api/v1/admin/…, /staff/…) answers, with the change number it was read at. */
+export type ConsoleAnswer<T> = T & ChangesResponse;
+
+/* ---- GET /api/v1/me/signals ---- */
+
+/** The signed-in user's own "me too" and "is it fixed?" answers, by report id. */
+export interface MySignalsResponse {
+  confirmed: string[];
+  verdicts: Record<string, "fixed" | "not_fixed">;
+}
+
 /* ---- GET /api/v1/reports/{id} ---- */
 
 export interface ReportResponse {

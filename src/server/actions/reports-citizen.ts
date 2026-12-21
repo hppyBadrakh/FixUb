@@ -18,6 +18,7 @@ import { LIMITS, OPEN_STATUSES } from "@/lib/meta";
 import { action } from "@/server/action";
 import { getActor, requireActor } from "@/server/actor";
 import { atomically } from "@/server/atomic";
+import { recordChange } from "@/server/changes";
 import { AppError, constraintKind } from "@/server/errors";
 import { adminIds, notify, staffOf } from "@/server/notifications";
 import { attachReportPhotos } from "@/server/photos";
@@ -25,6 +26,7 @@ import { isPublic } from "@/server/queries/reports";
 import { rateLimit } from "@/server/rate-limit";
 import { expectUnchanged, nextReportSeq, readReport, requestUuid } from "@/server/report-rules";
 import { createReportSchema, flagSchema, meTooSchema, verdictSchema } from "@/server/schemas";
+import { purgeShared } from "@/server/shared-cache";
 
 const findByRequest = async (db: Db, reporterId: string, requestId: string) =>
   (
@@ -65,6 +67,9 @@ export async function createReport(input: unknown) {
     const report = { id: crypto.randomUUID(), ref: makeRef(await nextReportSeq(db), Date.now()) };
     try {
       await atomically(db, async (w) => {
+        // The public list and the categories' report counts are shared answers (src/server/shared-cache.ts).
+        w.afterCommit(() => purgeShared("reports", "categories"));
+        recordChange(db, w);
         w.add(
           db.insert(reports).values({
             id: report.id,
@@ -104,6 +109,8 @@ export async function toggleMeToo(input: unknown) {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.me_too");
     return atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
+      recordChange(db, w);
       const report = await readReport(db, input.reportId);
       if (!isPublic(report)) throw new AppError("not_found");
       if (report.reporterId === actor.id) throw new AppError("own_report");
@@ -139,6 +146,8 @@ export async function setVerdict(input: unknown) {
     const actor = requireActor(await getActor(db));
     await rateLimit(db, actor, "report.verdict");
     return atomically(db, async (w) => {
+      w.afterCommit(() => purgeShared("reports"));
+      recordChange(db, w);
       const report = await readReport(db, input.reportId);
       if (!isPublic(report) && report.reporterId !== actor.id) throw new AppError("not_found");
       if (report.status !== "resolved") throw new AppError("not_resolved");
@@ -214,6 +223,8 @@ export async function flagReport(input: unknown) {
     await rateLimit(db, actor, "report.flag");
     try {
       return await atomically(db, async (w) => {
+        // The consoles show every flag; the public only sees a report disappear on the third.
+        recordChange(db, w);
         const report = await readReport(db, input.reportId);
         // A hidden report can't be flagged by people who can't see it.
         if (!isPublic(report) && actor.role !== "admin" && report.reporterId !== actor.id) throw new AppError("not_found");
@@ -228,6 +239,7 @@ export async function flagReport(input: unknown) {
         // A second flag from the same person breaks the UNIQUE (report, flagger): already_flagged.
         w.add(db.insert(moderationFlags).values({ reportId: report.id, flaggerId: actor.id, reason: input.reason, details: input.details || null }));
         if (autoHidden) {
+          w.afterCommit(() => purgeShared("reports"));
           w.add(db.update(reports).set({ visibility: "hidden", updatedAt: new Date() }).where(eq(reports.id, report.id)));
           w.add(
             db.insert(auditEvents).values({ actorId: null, action: "report.hide", targetType: "report", targetId: report.id, metadata: { automatic: true, openFlags: open + 1 } }),

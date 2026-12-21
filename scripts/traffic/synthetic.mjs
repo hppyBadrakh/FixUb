@@ -1,9 +1,10 @@
 // Synthetic traffic: a randomised batch of read-only requests against a FixUB site, to exercise the
 // Worker, D1 and the public pages. GET only: it never signs in, files a report or writes anything.
 //
-//   node scripts/traffic/synthetic.mjs [--url https://ubfix.site] [--requests 40] [--max-delay 4000] [--seed 123]
+//   node scripts/traffic/synthetic.mjs [--url https://ubfix.site] [--requests 40] [--concurrency 1] [--max-delay 4000] [--seed 123]
 //
-// Env: SITE_URL, TRAFFIC_REQUESTS, TRAFFIC_MAX_DELAY_MS, TRAFFIC_SEED (flags win).
+// Env: SITE_URL, TRAFFIC_REQUESTS, TRAFFIC_CONCURRENCY, TRAFFIC_MAX_DELAY_MS, TRAFFIC_SEED (flags win).
+// --concurrency N runs N virtual visitors at once, each pausing a random time between requests.
 // Exit code 1 when more than 20% of the requests fail (5xx, network error, or 4xx on a path
 // that must answer), so a scheduled run shows red when the site is unhealthy.
 // Requests carry "FixUB-synthetic-traffic" in the User-Agent and an X-Synthetic-Traffic header,
@@ -13,7 +14,8 @@ const args = Object.fromEntries(
   process.argv.slice(2).flatMap((a, i, all) => (a.startsWith("--") ? [[a.slice(2), all[i + 1]]] : [])),
 );
 const base = (args.url || process.env.SITE_URL || "https://ubfix.site").replace(/\/+$/, "");
-const total = Math.min(Number(args.requests || process.env.TRAFFIC_REQUESTS || 40), 200);
+const total = Math.min(Number(args.requests || process.env.TRAFFIC_REQUESTS || 40), 5000);
+const concurrency = Math.min(Math.max(Number(args.concurrency || process.env.TRAFFIC_CONCURRENCY || 1), 1), 20);
 const maxDelay = Math.min(Number(args["max-delay"] || process.env.TRAFFIC_MAX_DELAY_MS || 4000), 30000);
 const seed = Number(args.seed || process.env.TRAFFIC_SEED || Date.now() % 2 ** 31);
 
@@ -41,7 +43,8 @@ async function get(path, { mustOk = true } = {}) {
     const res = await fetch(base + path, { headers, redirect: "manual", signal: AbortSignal.timeout(30000) });
     const body = await res.text();
     const ok = res.status < 400 || (!mustOk && res.status < 500);
-    return { path, status: res.status, ms: Date.now() - started, ok, body };
+    const h = ["server", "cf-ray", "cf-mitigated", "content-type"].map((k) => `${k}=${res.headers.get(k) ?? "-"}`).join(" ");
+    return { path, status: res.status, ms: Date.now() - started, ok, body, h };
   } catch (err) {
     return { path, status: 0, ms: Date.now() - started, ok: false, body: "", error: String(err.cause?.code || err.message) };
   }
@@ -85,7 +88,7 @@ function buildQueue(reports, categories) {
 
 const isExpected404 = (p) => p.includes("none-") || p.includes("does-not-exist");
 
-console.log(`synthetic traffic → ${base}  requests=${total} max-delay=${maxDelay}ms seed=${seed}`);
+console.log(`synthetic traffic → ${base}  requests=${total} concurrency=${concurrency} max-delay=${maxDelay}ms seed=${seed}`);
 
 // Seed the random paths with real ids and categories from the site itself.
 const list = await get("/api/v1/reports");
@@ -97,15 +100,25 @@ console.log(`known: ${reports.length} reports, ${categories.length} categories`)
 
 const queue = buildQueue(reports, categories);
 const results = [];
-for (const path of queue) {
-  const r = await get(path, { mustOk: !isExpected404(path) });
-  if (isExpected404(path)) r.ok = r.status === 404;
-  results.push(r);
-  console.log(`${r.ok ? "ok  " : "FAIL"} ${String(r.status).padStart(3)} ${String(r.ms).padStart(5)}ms ${path}${r.error ? " " + r.error : ""}`);
-  await sleep(Math.floor(rand() * maxDelay));
-}
+// N virtual visitors share one queue; each pauses a random time after every request.
+await Promise.all(
+  Array.from({ length: concurrency }, async () => {
+    while (queue.length) {
+      const path = queue.shift();
+      const r = await get(path, { mustOk: !isExpected404(path) });
+      if (isExpected404(path)) r.ok = r.status === 404;
+      results.push(r);
+      console.log(`${r.ok ? "ok  " : "FAIL"} ${String(r.status).padStart(3)} ${String(r.ms).padStart(5)}ms ${path}${r.error ? " " + r.error : ""}`);
+      await sleep(Math.floor(rand() * maxDelay));
+    }
+  }),
+);
 
 const failed = results.filter((r) => !r.ok);
+if (failed.length) {
+  const f = failed[0];
+  console.log(`\nfirst failure ${f.path}: ${f.status} ${f.h ?? ""}\n${f.body.replace(/\s+/g, " ").slice(0, 300)}`);
+}
 const ms = results.map((r) => r.ms).sort((a, b) => a - b);
 console.log(
   `\n${results.length} requests, ${failed.length} failed, p50=${ms[Math.floor(ms.length / 2)]}ms p95=${ms[Math.floor(ms.length * 0.95)]}ms max=${ms.at(-1)}ms`,

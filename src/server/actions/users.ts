@@ -20,6 +20,7 @@ import {
 import { action } from "@/server/action";
 import { getActor, isBootstrapAdmin, requireRole } from "@/server/actor";
 import { atomically, type Writes } from "@/server/atomic";
+import { recordChange } from "@/server/changes";
 import { AppError } from "@/server/errors";
 import { deletePhotoObjects } from "@/server/photos";
 import { rateLimit } from "@/server/rate-limit";
@@ -88,6 +89,7 @@ export async function setUserAccess(input: unknown) {
     const { access } = input;
 
     await atomically(db, async (w) => {
+      recordChange(db, w); // someone moved to another organization gets its queue
       const target = await readTarget(db, input.userId);
       if ((access.kind === "admin" || isAdminAccount(target)) && !admin.owner) throw ownersOnly();
 
@@ -160,6 +162,7 @@ export async function deleteUser(input: unknown) {
 
     let orphans: string[] = [];
     await atomically(db, async (w) => {
+      recordChange(db, w); // their "me too", answers and flags disappear from the reports
       const target = await readTarget(db, input.userId);
       if (isAdminAccount(target) && !admin.owner) throw ownersOnly();
 
