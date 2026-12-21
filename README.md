@@ -654,22 +654,23 @@ query looks at. Measured on a local D1 with the 32 sample reports, and with copi
 | Rows read | 32 reports | 512 reports |
 | --- | --- | --- |
 | "Has anything changed?" (`/api/v1/changes`) | 4–8 | 4–8 |
-| An admin console reads its lists (queue, activity, overview) | 2,151 | 33,051 |
-| A staff console reads its lists (a third of the reports are theirs) | 807 | 11,802 |
+| An admin console reads its lists (queue, activity, overview) | 1,780 | 19,415 |
+| A staff console reads its lists (a third of the reports are theirs) | 795 | 11,625 |
 | The public list, once per 30 s at most in each data center while someone is looking | 731 | 11,126 |
 
 So one open console reads, in an 8-hour day (calculated from these numbers):
 
 | Open for 8 hours | 32 reports | 512 reports |
 | --- | --- | --- |
-| Admin, nothing changes | 73,000 | 730,000 |
-| Admin, 100 changes | 290,000 | 4,000,000 |
+| Admin, nothing changes | 68,000 | 520,000 |
+| Admin, 100 changes | 250,000 | 2,500,000 |
 | Staff, 100 changes | 170,000 | 2,000,000 |
-| Admin, when the lists were polled every 15 s (changes or not) | 4,500,000 | 69,000,000 |
+| Admin, before (lists polled every 15 s, no activity indexes) | 4,500,000 | 69,000,000 |
 
 With the sample data the free 5 million is enough for more than ten consoles. With about 500 reports
-**one busy admin console uses most of it**, and the public list alone uses all of it in about four
-hours of constant visitors.
+**one busy admin console uses half of it**, and the public list alone uses all of it in about four
+hours of constant visitors. The activity feed reads its newest rows through indexes on `created_at`
+(`drizzle/0003_activity_indexes.sql`): without them it read 14,852 rows at 512 reports, now 1,216.
 
 Measures already in the code: tabs in the background don't poll; the consoles read their lists only
 after a change (`src/server/changes.ts`) and otherwise every 30 minutes; the public lists are read from D1 at most once per 30 s in each Cloudflare

@@ -1,6 +1,7 @@
 // The activity feed read from the database (src/server/queries/activity.ts): what each action
 // adds, who sees which events, and that nobody is identified.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { auditEvents } from "@/db/schema";
 import { withDb } from "@/server/db";
 import { GET as adminActivity } from "@/app/api/v1/admin/activity/route";
@@ -10,8 +11,9 @@ import type { ActionResult } from "@/server/action";
 import { moderateReport, undoModeration } from "@/server/actions/moderation";
 import { changeStatus, setPriority } from "@/server/actions/reports-admin";
 import { flagReport, toggleMeToo } from "@/server/actions/reports-citizen";
-import { as, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
+import { as, cookieOf, PERSONAS, signOutEveryone, type Persona } from "./helpers/personas";
 import { cleanUpReports, makeReport } from "./helpers/reports";
+import { countRoundTrips } from "./helpers/round-trips";
 
 type Handler = (request: Request) => Promise<Response>;
 
@@ -97,5 +99,26 @@ describe("activity feed reads audit events", () => {
     await withDb((db) => db.insert(auditEvents).values({ action: "report.priority", targetType: "report", targetId: id, metadata: { priority: "high" } }));
     const events = await feed("admin", adminActivity);
     expect(events.filter((e) => e.reportId === id).map((e) => e.type).sort()).toEqual(["created", "prioritized"]);
+  });
+});
+
+describe("what the feed costs as the history grows", () => {
+  afterAll(signOutEveryone);
+
+  // Without an index on created_at, SQLite reads every row of a table and sorts it to find the
+  // newest 200: with 500 reports the admin feed read about 15,000 rows, with the indexes about 1,200.
+  it("finds the newest rows of each source through an index, without sorting a whole table", async () => {
+    await cookieOf("admin");
+    const { log } = await countRoundTrips(() => feed("admin", adminActivity));
+    const sources = log.map((q) => q.sql).filter((sql) => /order by "\w+"\."created_at" desc/i.test(sql));
+    expect(sources).toHaveLength(4); // status changes, audit events, "me too", flags
+
+    for (const sql of sources) {
+      const { env } = await getCloudflareContext({ async: true });
+      const params = (sql.match(/\?/g) ?? []).map(() => null);
+      const result = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all<{ detail: string }>();
+      const plan = result.results.map((r) => r.detail).join("\n");
+      expect(plan, sql).not.toMatch(/TEMP B-TREE FOR ORDER BY/);
+    }
   });
 });
