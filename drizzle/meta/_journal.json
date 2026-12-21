@@ -22,6 +22,13 @@
       "when": 1797556593931,
       "tag": "0002_phase1_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797825216269,
+      "tag": "0003_activity_indexes",
+      "breakpoints": true
     }
   ]
 }

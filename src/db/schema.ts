@@ -390,6 +390,8 @@ export const reportStatusEvents = sqliteTable(
     index("report_status_events_report_idx").on(t.reportId, t.id),
     // Statistics: "resolved in the last N days" and "first response" read events by target status and time.
     index("report_status_events_to_status_idx").on(t.toStatus, t.createdAt, t.reportId),
+    // The activity feed: the newest events first, without sorting the whole table.
+    index("report_status_events_created_idx").on(t.createdAt, t.id),
     check(
       "report_status_events_from_check",
       sql`${t.fromStatus} IN ('reported','investigating','in_progress','resolved','closed')`,
@@ -465,7 +467,12 @@ export const reportConfirmations = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.reportId, t.userId] }), index("report_confirmations_user_idx").on(t.userId)],
+  (t) => [
+    primaryKey({ columns: [t.reportId, t.userId] }),
+    index("report_confirmations_user_idx").on(t.userId),
+    // The activity feed: the newest "me too" first.
+    index("report_confirmations_created_idx").on(t.createdAt),
+  ],
 );
 
 /** "Fixed" / "still broken" per user per resolution. Votes never change the official status. */
@@ -506,6 +513,8 @@ export const moderationFlags = sqliteTable(
     unique("moderation_flags_report_flagger_key").on(t.reportId, t.flaggerId),
     index("moderation_flags_open_idx").on(t.createdAt).where(sql`${t.status} = 'open'`),
     index("moderation_flags_report_idx").on(t.reportId),
+    // The activity feed: the newest flags first, open or not.
+    index("moderation_flags_created_idx").on(t.createdAt),
     check(
       "moderation_flags_reason_check",
       sql`${t.reason} IN ('spam','offensive','personal_info','not_infrastructure','other')`,
@@ -532,7 +541,11 @@ export const auditEvents = sqliteTable(
     metadata: text("metadata", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
     createdAt: createdAt(),
   },
-  (t) => [index("audit_events_target_idx").on(t.targetType, t.targetId, t.createdAt)],
+  (t) => [
+    index("audit_events_target_idx").on(t.targetType, t.targetId, t.createdAt),
+    // The activity feed: the newest events about reports first.
+    index("audit_events_type_created_idx").on(t.targetType, t.createdAt, t.id),
+  ],
 );
 
 /**
