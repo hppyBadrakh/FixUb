@@ -4,6 +4,9 @@
 //   citizen reports with a photo → admin sets the priority and assigns it → staff resolve it
 //   with a completion photo → the citizen confirms it is fixed
 //
+// A fourth device has the staff console open the whole time: it must show the assignment by
+// itself, and must not read its lists over and over while nothing happens.
+//
 // Chromium runs with a fake camera (see playwright.config.ts), so the camera-only photo steps work.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { signInAs, type DemoUser } from "./helpers";
@@ -30,6 +33,28 @@ test.describe.serial("full loop: report → priority → assign → resolve → 
   let citizen: Page;
   let ref: string;
   let id: string;
+  /** The staff console that stays open, and the lists it has read so far. */
+  let queue: Page;
+  const queueReads: string[] = [];
+
+  test("an open staff console keeps asking for changes, and leaves its lists alone while there are none", async ({ browser }) => {
+    queue = await device(browser, "roadStaff");
+    queue.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith("/api/v1/staff/")) queueReads.push(pathname);
+    });
+    await queue.clock.install(); // the checks come every 15 s: skip the waiting in between
+    await queue.goto("/staff");
+    await expect(queue.getByRole("heading", { name: "Work queue" })).toBeVisible();
+    await expect.poll(() => [...queueReads].sort()).toEqual(["/api/v1/staff/activity", "/api/v1/staff/dashboard", "/api/v1/staff/reports"]);
+
+    for (let check = 1; check <= 3; check++) {
+      const answer = queue.waitForResponse("**/api/v1/changes");
+      await queue.clock.fastForward(15_000);
+      await answer;
+    }
+    expect(queueReads).toHaveLength(3);
+  });
 
   test("citizen submits a report with a photo", async ({ browser }) => {
     citizen = await device(browser, "citizen");
@@ -87,6 +112,13 @@ test.describe.serial("full loop: report → priority → assign → resolve → 
     await expect(admin.getByText("Assigned", { exact: true })).toBeVisible();
     await expect(admin.getByText("Now:")).toContainText("Road Maintenance");
     await admin.context().close();
+  });
+
+  test("the open staff console shows the assignment without reloading", async () => {
+    await expect(queue.getByText(ref)).toHaveCount(0);
+    await queue.clock.fastForward(15_000);
+    await expect(queue.getByText(ref).first()).toBeVisible();
+    await queue.context().close();
   });
 
   test("staff of that organization resolve it with a completion photo; other staff can't open it", async ({ browser }) => {

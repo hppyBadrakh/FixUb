@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
-import { PUBLIC_REFRESH_MS, useApi, useLiveApi } from "./api/hooks";
+import { useConsoleApi, useConsoleChanges, withoutMovedAway } from "./api/console";
+import { CONSOLE_REFRESH_MS, PUBLIC_REFRESH_MS, useApi, useLiveApi } from "./api/hooks";
 import type { ActivityResponse, CategoriesResponse, MeResponse, MySignalsResponse, OrganizationsResponse, ReportsResponse, SessionUser, StaffResponse } from "./api/types";
 import { authClient } from "./auth-client";
 import { withMySignals } from "./my-signals";
@@ -34,8 +35,8 @@ export type SignInResult = { ok: true } | { ok: false; message: string };
 interface StoreValue {
   ready: boolean;
   /**
-   * What the screens show, put together from `/api/v1`: what this user may see, re-read every
-   * 15 s. The server decides what is in it; the screens only filter and sort.
+   * What the screens show, put together from `/api/v1`: what this user may see, with everyone's
+   * changes within about 15 s. The server decides what is in it; the screens only filter and sort.
    */
   state: AppState;
   /** Everything a screen can change: `await act.setPriority(…)`. See src/lib/store-actions.ts. */
@@ -145,37 +146,45 @@ export function FixubProvider({ children }: { children: React.ReactNode }) {
   const sessionUser = me.data?.user ?? null;
   const user = useMemo<User | null>(() => (sessionUser ? toUser(sessionUser) : null), [sessionUser]);
 
-  /* ---- The lists come from /api/v1. What this role is waiting for is re-read every 15 s,
-     the rest once a minute: every poll is a Worker request, and the free plan has 100,000 a day. ---- */
+  /* ---- The lists come from /api/v1. A citizen's own reports are re-read every 15 s, what can
+     wait once a minute. The consoles' lists are large, so a console asks every 15 s whether
+     anything changed and reads them again only then (./api/console.ts). Every poll costs a Worker
+     request and the rows it reads, and the free plan has a daily limit on both. ---- */
   const role = user?.role;
   const isStaff = role === "org_staff" || role === "org_manager";
   const isAdmin = role === "admin";
   // The admin list is built for the admin as the viewer, so it already has their own reports and
   // answers in it; everyone else asks for those separately.
   const ownLists = !!role && !isAdmin;
-  // Once a minute for everyone: the consoles work on their own queue, which replaces these entries.
   const calm = { refreshInterval: PUBLIC_REFRESH_MS };
-  const publicReports = useLiveApi<ReportsResponse>(on ? "/api/v1/reports" : null, calm);
-  const myReports = useLiveApi<ReportsResponse>(ownLists ? "/api/v1/reports?mine=1" : null);
+  useConsoleChanges(isAdmin || isStaff);
+  // A console works on its own list, which replaces the public entries. An admin's has every
+  // report, so the public list adds nothing to it; for staff it is the rest of the city's map.
+  const rarely = { refreshInterval: 10 * PUBLIC_REFRESH_MS };
+  const hardlyEver = { refreshInterval: CONSOLE_REFRESH_MS, revalidateOnFocus: false };
+  const publicReports = useLiveApi<ReportsResponse>(on ? "/api/v1/reports" : null, isAdmin ? hardlyEver : isStaff ? rarely : calm);
+  // Staff wait for their organization's queue, not for what they reported themselves.
+  const myReports = useLiveApi<ReportsResponse>(ownLists ? "/api/v1/reports?mine=1" : null, isStaff ? calm : undefined);
   // The public list is the same for everyone (so a cache can keep it); this is the signed-in
   // user's own "me too" and "is it fixed?" answers, put back on top of it below. Only their own
   // actions change them, and those re-read everything (`refresh`).
-  const mySignals = useLiveApi<MySignalsResponse>(ownLists ? "/api/v1/me/signals" : null, calm);
-  const staffReports = useLiveApi<ReportsResponse>(isStaff ? "/api/v1/staff/reports" : null);
-  const adminReports = useLiveApi<ReportsResponse>(isAdmin ? "/api/v1/admin/reports" : null);
+  const mySignals = useLiveApi<MySignalsResponse>(ownLists ? "/api/v1/me/signals" : null, isStaff ? rarely : calm);
+  const staffReports = useConsoleApi<ReportsResponse>(isStaff ? "/api/v1/staff/reports" : null);
+  const adminReports = useConsoleApi<ReportsResponse>(isAdmin ? "/api/v1/admin/reports" : null);
   const organizations = useLiveApi<OrganizationsResponse>(on ? "/api/v1/organizations" : null, calm);
   // Not polled: the categories editor reads the same data and must not change under the admin's hands.
   const categories = useApi<CategoriesResponse>(on ? "/api/v1/categories" : null);
   const staff = useApi<StaffResponse>(isAdmin ? "/api/v1/admin/users" : null);
   // The activity feed exists only in the consoles: everything for admins, their own organization for staff.
-  const activity = useLiveApi<ActivityResponse>(isAdmin ? "/api/v1/admin/activity?limit=200" : isStaff ? "/api/v1/staff/activity?limit=200" : null);
+  const activity = useConsoleApi<ActivityResponse>(isAdmin ? "/api/v1/admin/activity?limit=200" : isStaff ? "/api/v1/staff/activity?limit=200" : null);
 
   const state = useMemo<AppState>(() => {
     // Each list is what its endpoint lets this user see. A later list knows more about a report
     // (the reporter's own, the assigned staff's, the admin's), so it replaces the earlier entry.
     const byId = new Map<string, Report>();
-    for (const list of [publicReports.data, myReports.data, staffReports.data, adminReports.data]) {
-      for (const r of list?.reports ?? []) byId.set(r.id, r);
+    const city = withoutMovedAway(publicReports.data?.reports ?? [], staffReports.data?.reports, user?.organizationId);
+    for (const list of [city, myReports.data?.reports, staffReports.data?.reports, adminReports.data?.reports]) {
+      for (const r of list ?? []) byId.set(r.id, r);
     }
     const reports = [...byId.values()].map((r) => (user ? withMySignals(r, user.id, mySignals.data) : r)).sort((a, b) => b.createdAt - a.createdAt);
     return {

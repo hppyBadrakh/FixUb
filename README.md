@@ -80,7 +80,7 @@ Cloudflare dashboard. Never commit `.env.local` or `.dev.vars`.
 
 ```
 Screen → useStore().act.x() → server action → Zod → getActor() → rules → D1 (one atomic batch)
-Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s or 60 s) ← shared cache (public lists) ← D1
+Screen ← useStore().state ← GET /api/v1/... (SWR: polled, or after a change in the consoles) ← shared cache (public lists) ← D1
 ```
 
 **Every screen reads `useStore().state` and writes through `useStore().act`**
@@ -88,8 +88,9 @@ Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s or 60 s) ← sh
 
 - **Reading.** `state` is put together from `/api/v1`: the public reports, plus
   what the signed-in user may see on top (their own reports, their organization's queue, or
-  everything for an admin). The list a role is waiting for is re-read every 15 seconds, the
-  public list and the organizations once a minute. The server cuts each report down to what
+  everything for an admin). A citizen's own reports are re-read every 15 seconds, the public list
+  and the organizations once a minute. A console asks every 15 seconds whether anything changed and
+  reads its lists again only then (see `recordChange` below). The server cuts each report down to what
   the caller may see (`src/server/queries/reports.ts`): other people are never identified, the
   internal priority note is only for admins and assigned staff, flags only for admins.
 - **Writing.** `await act.setPriority(report.id, "high", note)` returns `{ ok: true }` or
@@ -102,6 +103,7 @@ Screen ← useStore().state ← GET /api/v1/... (SWR, every 15 s or 60 s) ← sh
 | `GET /api/v1/reports/{id}` | everyone | One report; a hidden one only for its reporter, admins and assigned staff |
 | `GET /api/v1/admin/reports` | admin | Every report, with flags and internal notes. `?status=`, `?priority=` (incl. `pending`), `?category=`, `?organizationId=org-road\|none`, `?sort=priority\|oldest\|newest`, `?limit=` |
 | `GET /api/v1/staff/reports` | staff, manager | Reports assigned to their organization; same filters |
+| `GET /api/v1/changes` | admin, staff, manager | One number that goes up with every change a console shows; the lists carry the number they were read at |
 | `GET /api/v1/organizations`, `/categories` | everyone | Organizations with units; the category tree |
 | `GET /api/v1/admin/users` | admin | Who works for which organization |
 | `GET /api/v1/admin/accounts` | admin | Everyone who has signed in, with their access (`?q=` searches name and email) |
@@ -152,6 +154,11 @@ The building blocks (all owned by A):
   `"categories"`, `"organizations"`). A purge reaches only the data center it ran in; the others
   catch up within 30 s. The `X-Fixub-Cache: HIT` or `MISS` header shows what happened. There is no such cache in
   `npm run dev` or `next start`: use `npm run preview` to try it.
+- **`recordChange(db, w)`** (`src/server/changes.ts`): call it in the batch of every action that
+  changes something a console shows (a report, its signals or flags, an organization's name). It adds one
+  to the change number the consoles ask for; without it they show the change up to 30 minutes late.
+  `tests/changes.db.test.ts` runs every action and fails for one that forgets it. An action that
+  no console list shows gets a line in `SILENT` there instead.
 - **`action(schema, input, fn)`** (`src/server/action.ts`) wraps a server action: Zod validation,
   database, and `{ ok: false, error }` with a code the screens have a text for.
 - **`AppError`** (`src/server/errors.ts`): `throw new AppError("not_found")` anywhere on the server.
@@ -162,8 +169,9 @@ The building blocks (all owned by A):
 - **Photos** (`src/server/photos.ts`, `src/lib/api/photos.ts`): see "Photos" below.
 - **`useApi<T>(path)`** (`src/lib/api/hooks.ts`): SWR. Call `mutate()` after a server action.
 - **`useLiveApi<T>(path)`**: the same, re-read every 15 s while the tab is visible. Use it for
-  everything other people change (map, lists, queues, a report's timeline), so a change on one
-  device shows up on every other. `useFreshIds(data?.reports, "updatedAt")`
+  small answers that other people change (a report's timeline, your own reports), so a change on one
+  device shows up on every other. The large lists of the consoles use **`useConsoleApi<T>(path)`**
+  (`src/lib/api/console.ts`) and are read again only after a change. `useFreshIds(data?.reports, "updatedAt")`
   gives the ids that just changed, for the `fx-fresh` highlight (instead of `useStore().freshIds`).
   Don't poll a form the user is editing.
 - **`useStore().server.configured`** tells a screen whether there is a database, for the few
@@ -598,16 +606,39 @@ Backups are D1's:
 
 | Limit | Free | Why it matters here |
 | --- | --- | --- |
-| Cloudflare Workers requests | 100,000 a day | Every poll is a request. An open console tab makes 11–20 a minute (its queue, the activity feed and the overview every 15 s, the rest once a minute): 5,000–10,000 in an 8-hour day **per person**. A signed-in citizen's tab makes 8 a minute, a visitor's 2. About ten consoles open all day use the whole allowance. A hit in the shared cache saves the database, not the request. The paid plan ($5 a month) includes 10 million requests a month |
+| Cloudflare Workers requests | 100,000 a day | Every poll is a request. An open console tab makes 6–7 a minute (four of them ask whether anything changed) and 3 more after each change: 3,000–4,000 in an 8-hour day **per person**. A signed-in citizen's tab makes 8 a minute, a visitor's 2. A hit in the shared cache saves the database, not the request. The paid plan ($5 a month) includes 10 million requests a month |
 | Worker size | 3 MB compressed | The Worker is about 2.2 MB (check with `npx wrangler deploy --dry-run` after a build). The paid plan allows 10 MB |
 | Worker CPU time | 10 ms per request | Large lists (the admin's, with every report) are the first to hit it. The paid plan allows 30 s |
-| D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | Lists read many rows: an open console polling all day is the first to use the reads. The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
+| D1 | 5 GB storage, 5 million rows read and 100,000 rows written a day | **The rows read run out first**, see below. Over the limit every query fails until 00:00 UTC (08:00 in Ulaanbaatar). The paid plan raises all three and keeps Time Travel history for 30 days instead of 7 |
 | R2 | 10 GB, then paid | Photos live here (`fixub-photos`) |
 
 So before real use: **the Workers paid plan is needed** (it also covers D1's higher limits and 30-day Time Travel).
 
-Measures already in the code: tabs in the background don't poll; only the list a person is waiting
-for is polled every 15 s; the public lists are read from D1 at most once per 30 s in each Cloudflare
+Count rows, not only requests: a list costs more with every report in it, and D1 counts every row a
+query looks at. Measured on a local D1 with the 32 sample reports, and with copies of them up to 512:
+
+| Rows read | 32 reports | 512 reports |
+| --- | --- | --- |
+| "Has anything changed?" (`/api/v1/changes`) | 4–8 | 4–8 |
+| An admin console reads its lists (queue, activity, overview) | 2,151 | 33,051 |
+| A staff console reads its lists (a third of the reports are theirs) | 807 | 11,802 |
+| The public list, once per 30 s at most in each data center while someone is looking | 731 | 11,126 |
+
+So one open console reads, in an 8-hour day (calculated from these numbers):
+
+| Open for 8 hours | 32 reports | 512 reports |
+| --- | --- | --- |
+| Admin, nothing changes | 73,000 | 730,000 |
+| Admin, 100 changes | 290,000 | 4,000,000 |
+| Staff, 100 changes | 170,000 | 2,000,000 |
+| Admin, when the lists were polled every 15 s (changes or not) | 4,500,000 | 69,000,000 |
+
+With the sample data the free 5 million is enough for more than ten consoles. With about 500 reports
+**one busy admin console uses most of it**, and the public list alone uses all of it in about four
+hours of constant visitors.
+
+Measures already in the code: tabs in the background don't poll; the consoles read their lists only
+after a change (`src/server/changes.ts`) and otherwise every 30 minutes; the public lists are read from D1 at most once per 30 s in each Cloudflare
 data center (`src/server/shared-cache.ts`); the public list holds open reports plus the last 90 days and is capped at 1,000; writes
 are rate limited per user.
 
