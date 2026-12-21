@@ -14,7 +14,7 @@ const args = Object.fromEntries(
   process.argv.slice(2).flatMap((a, i, all) => (a.startsWith("--") ? [[a.slice(2), all[i + 1]]] : [])),
 );
 const base = (args.url || process.env.SITE_URL || "https://ubfix.site").replace(/\/+$/, "");
-const total = Math.min(Number(args.requests || process.env.TRAFFIC_REQUESTS || 40), 5000);
+const total = Math.min(Number(args.requests || process.env.TRAFFIC_REQUESTS || 40), 20000);
 const concurrency = Math.min(Math.max(Number(args.concurrency || process.env.TRAFFIC_CONCURRENCY || 1), 1), 20);
 const maxDelay = Math.min(Number(args["max-delay"] || process.env.TRAFFIC_MAX_DELAY_MS || 4000), 30000);
 const seed = Number(args.seed || process.env.TRAFFIC_SEED || Date.now() % 2 ** 31);

@@ -16,11 +16,11 @@ on:
         description: Site to test (default - the SITE_URL variable, else https://ubfix.site)
         default: ""
       requests:
-        description: Number of requests (max 5000)
+        description: Number of requests (max 20000)
         default: "1000"
       concurrency:
         description: Visitors at once (1-20)
-        default: "5"
+        default: "10"
 
 permissions: {}
 
@@ -44,11 +44,12 @@ jobs:
         run: sleep $(( RANDOM % 10800 ))
       - name: Send the requests
         env:
-          # Scheduled runs: 800-1200 requests, 5 visitors at once, each pausing up to 2 s.
+          # Scheduled runs: 9000-11000 requests (about 10% of the free plan's day), 10 visitors at once,
+          # each pausing up to 2 s, so a run lasts roughly 20 minutes.
           TRAFFIC_REQUESTS: ${{ inputs.requests || '0' }}
-          TRAFFIC_CONCURRENCY: ${{ inputs.concurrency || '5' }}
+          TRAFFIC_CONCURRENCY: ${{ inputs.concurrency || '10' }}
           TRAFFIC_MAX_DELAY_MS: "2000"
         run: |
-          if [ "$TRAFFIC_REQUESTS" = "0" ]; then TRAFFIC_REQUESTS=$(( 800 + RANDOM % 401 )); fi
+          if [ "$TRAFFIC_REQUESTS" = "0" ]; then TRAFFIC_REQUESTS=$(( 9000 + RANDOM % 2001 )); fi
           export TRAFFIC_REQUESTS
           node scripts/traffic/synthetic.mjs

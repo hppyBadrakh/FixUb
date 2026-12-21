@@ -591,7 +591,7 @@ What keeps the site running, what it costs, and what to do before real traffic.
 
 Both are read-only and signed out, and both send the header `X-Synthetic-Traffic: 1`.
 
-- **Every day**: `scripts/traffic/synthetic.mjs`, about 1,000 random requests from GitHub
+- **Every day**: `scripts/traffic/synthetic.mjs`, about 10,000 random requests from GitHub
   (`.github/workflows/traffic.yml`). It shows that the site is healthy.
 - **By hand**: `npm run traffic:ramp` (`scripts/traffic/ramp.mjs`) raises the number of requests a
   second step by step and reports the highest step that was still good: under 1% failed and 95%
