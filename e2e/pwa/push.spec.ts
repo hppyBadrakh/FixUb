@@ -80,17 +80,17 @@ test("push: the switch turns it on, a message shows as a notification, and signi
   );
   await cdp.send("ServiceWorker.enable");
   const message = { title: "FixUB", body: "Your report FX-TEST is now: resolved", url: "/reports/abc", tag: "report-abc" };
-  await cdp.send("ServiceWorker.deliverPushMessage", {
-    origin: new URL(page.url()).origin,
-    registrationId: await registrationId,
-    data: JSON.stringify(message),
-  });
+  const origin = new URL(page.url()).origin;
+  const id = await registrationId;
+  // Deliver again until the notification shows: a message sent while the worker is still starting
+  // is dropped by Chromium. The tag makes a repeat replace the notification, so one is left.
   await expect
-    .poll(() =>
-      page.evaluate(async () =>
+    .poll(async () => {
+      await cdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId: id, data: JSON.stringify(message) }).catch(() => undefined);
+      return page.evaluate(async () =>
         (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, url: n.data?.url })),
-      ),
-    )
+      );
+    }, { timeout: 30_000, intervals: [500, 1000, 2000] })
     .toEqual([{ title: "FixUB", body: message.body, tag: message.tag, url: message.url }]);
 
   // Signing out: this browser stops getting this person's notifications.
