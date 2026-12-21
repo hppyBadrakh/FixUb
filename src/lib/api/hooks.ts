@@ -11,10 +11,12 @@
 //
 // Lists and dashboards that other people change (the map, the queues, a report's timeline) use
 // `useLiveApi` instead: the same hook, re-read every 15 s, so a change made on
-// one device shows up on every other. `useFreshIds` gives the rows that just changed, for the
-// `fx-fresh` highlight (the store does the same for its own lists, as `useStore().freshIds`):
+// one device shows up on every other. The lists of the admin and staff consoles are too large for
+// that: they use `useConsoleApi` (./console.ts), which reads them again only after a change.
+// `useFreshIds` gives the rows that just changed, for the `fx-fresh` highlight (the store does the
+// same for its own lists, as `useStore().freshIds`):
 //
-//   const { data } = useLiveApi<ReviewQueueResponse>("/api/v1/admin/reports");
+//   const { data } = useLiveApi<ReportsResponse>("/api/v1/reports?mine=1");
 //   const fresh = useFreshIds(data?.reports, "updatedAt");
 //   <li className={fresh.has(r.id) ? "fx-fresh" : ""}>
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +29,8 @@ import type { ApiEnvelope } from "./types";
 export const LIVE_REFRESH_MS = 15_000;
 /** How often everyone re-reads what can wait: the public list, the organizations. */
 export const PUBLIC_REFRESH_MS = 60_000;
+/** How often a console reads its lists when nobody changed anything (./console.ts): with 500 reports, one time costs 33,000 rows. */
+export const CONSOLE_REFRESH_MS = 30 * 60_000;
 
 export class ApiError extends Error {
   constructor(

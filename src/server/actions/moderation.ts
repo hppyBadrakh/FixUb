@@ -8,6 +8,7 @@ import { auditEvents, moderationFlags, reports } from "@/db/schema";
 import { action } from "@/server/action";
 import { getActor, requireRole } from "@/server/actor";
 import { atomically } from "@/server/atomic";
+import { recordChange } from "@/server/changes";
 import { notify } from "@/server/notifications";
 import { rateLimit } from "@/server/rate-limit";
 import { expectUnchanged, readReport } from "@/server/report-rules";
@@ -37,6 +38,7 @@ export async function moderateReport(input: unknown) {
     await rateLimit(db, admin, "console.write");
     return atomically(db, async (w) => {
       w.afterCommit(() => purgeShared("reports"));
+      recordChange(db, w);
       const report = await readReport(db, input.reportId);
       const openFlags = and(eq(moderationFlags.reportId, report.id), eq(moderationFlags.status, "open"));
       const flagIds = (await db.select({ id: moderationFlags.id }).from(moderationFlags).where(openFlags)).map((f) => f.id);
@@ -80,6 +82,7 @@ export async function undoModeration(input: unknown) {
     await rateLimit(db, admin, "console.write");
     await atomically(db, async (w) => {
       w.afterCommit(() => purgeShared("reports"));
+      recordChange(db, w);
       const report = await readReport(db, input.reportId);
       expectUnchanged(db, w, report);
       w.add(db.update(reports).set({ visibility: input.visibility, updatedAt: new Date() }).where(eq(reports.id, report.id)));

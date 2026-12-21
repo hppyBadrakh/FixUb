@@ -5,20 +5,22 @@
 //
 // Every visible report, plus the number of reports with open flags.
 // Admin only: 401 when signed out, 403 for everyone else.
-import type { DashboardResponse } from "@/lib/api/types";
+import type { ConsoleAnswer, DashboardResponse } from "@/lib/api/types";
 import { getActor, requireRole } from "@/server/actor";
 import { api } from "@/server/api";
+import { lastChange } from "@/server/changes";
 import { withDb } from "@/server/db";
 import { parseSearchParams } from "@/server/parse";
 import { loadDashboard } from "@/server/queries/dashboard";
 import { dashboardQuerySchema } from "@/server/schemas";
 
 export async function GET(request: Request) {
-  return api<DashboardResponse>(() =>
+  return api<ConsoleAnswer<DashboardResponse>>(() =>
     withDb(async (db) => {
-      requireRole(await getActor(db), "admin");
+      const [actor, changes] = await Promise.all([getActor(db), lastChange(db)]);
+      requireRole(actor, "admin");
       const { days } = parseSearchParams(dashboardQuerySchema, request);
-      return loadDashboard(db, { now: Date.now(), days, withFlags: true });
+      return { changes, ...(await loadDashboard(db, { now: Date.now(), days, withFlags: true })) };
     }),
   );
 }
