@@ -4,8 +4,9 @@
 //   citizen reports with a photo → admin sets the priority and assigns it → staff resolve it
 //   with a completion photo → the citizen confirms it is fixed
 //
-// A fourth device has the staff console open the whole time: it must show the assignment by
-// itself, and must not read its lists over and over while nothing happens.
+// Two more devices keep a console open the whole time, the staff queue and the admin's paged
+// Reports table: each must show the change by itself, and must not read its lists over and over
+// while nothing happens.
 //
 // Chromium runs with a fake camera (see playwright.config.ts), so the camera-only photo steps work.
 import { expect, test, type Browser, type Page } from "@playwright/test";
@@ -33,27 +34,43 @@ test.describe.serial("full loop: report → priority → assign → resolve → 
   let citizen: Page;
   let ref: string;
   let id: string;
-  /** The staff console that stays open, and the lists it has read so far. */
+  /** The consoles that stay open, and the lists they have read so far. */
   let queue: Page;
   const queueReads: string[] = [];
+  let table: Page;
+  const tablePages: string[] = [];
 
-  test("an open staff console keeps asking for changes, and leaves its lists alone while there are none", async ({ browser }) => {
+  test("open consoles keep asking for changes, and leave their lists alone while there are none", async ({ browser }) => {
     queue = await device(browser, "roadStaff");
     queue.on("request", (request) => {
       const { pathname } = new URL(request.url());
       if (pathname.startsWith("/api/v1/staff/")) queueReads.push(pathname);
     });
-    await queue.clock.install(); // the checks come every 15 s: skip the waiting in between
+    table = await device(browser, "admin");
+    table.on("request", (request) => {
+      const url = new URL(request.url());
+      // The table's pages (`limit`), not the store's list of recent reports.
+      if (url.pathname === "/api/v1/admin/reports" && url.searchParams.has("limit")) tablePages.push(url.search);
+    });
+    // The checks come every 15 s: skip the waiting in between. Time still runs as well, so a check
+    // may also come by itself; without a reload, only a check can bring the change.
+    await Promise.all([queue.clock.install(), table.clock.install()]);
     await queue.goto("/staff");
+    await table.goto("/admin/reports");
     await expect(queue.getByRole("heading", { name: "Work queue" })).toBeVisible();
+    await expect(table.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     await expect.poll(() => [...queueReads].sort()).toEqual(["/api/v1/staff/activity", "/api/v1/staff/dashboard", "/api/v1/staff/reports"]);
+    await expect.poll(() => tablePages).toHaveLength(1);
 
     for (let check = 1; check <= 3; check++) {
-      const answer = queue.waitForResponse("**/api/v1/changes");
-      await queue.clock.fastForward(15_000);
-      await answer;
+      for (const page of [queue, table]) {
+        const answer = page.waitForResponse("**/api/v1/changes");
+        await page.clock.fastForward(15_000);
+        await answer;
+      }
     }
     expect(queueReads).toHaveLength(3);
+    expect(tablePages).toHaveLength(1);
   });
 
   test("citizen submits a report with a photo", async ({ browser }) => {
@@ -94,6 +111,12 @@ test.describe.serial("full loop: report → priority → assign → resolve → 
     await expect(citizen.locator(`img[src^="/api/v1/photos/"]`).first()).toBeVisible();
   });
 
+  test("the open admin table shows the new report without reloading", async () => {
+    await table.clock.fastForward(15_000);
+    await expect(table.getByText(ref).first()).toBeVisible();
+    await table.context().close();
+  });
+
   test("admin on another device sees it, sets the priority and assigns it", async ({ browser }) => {
     const admin = await device(browser, "admin");
     await admin.goto("/admin/reports");
@@ -115,7 +138,6 @@ test.describe.serial("full loop: report → priority → assign → resolve → 
   });
 
   test("the open staff console shows the assignment without reloading", async () => {
-    await expect(queue.getByText(ref)).toHaveCount(0);
     await queue.clock.fastForward(15_000);
     await expect(queue.getByText(ref).first()).toBeVisible();
     await queue.context().close();

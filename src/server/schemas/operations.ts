@@ -119,15 +119,31 @@ const csv = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 /** The most reports one request returns. */
 export const QUEUE_LIMIT_MAX = 1000;
 
+const districtSlug = z.string().trim().regex(/^[a-z_]{2,40}$/);
+
 export const queueFiltersSchema = z.object({
   status: z.string().transform(csv).pipe(z.array(z.enum(REPORT_STATUSES)).max(5)).optional(),
   /** "pending" = no priority yet. */
   priority: z.string().transform(csv).pipe(z.array(z.enum(PRIORITY_FILTERS)).max(5)).optional(),
   category: categorySlug.optional(),
+  subcategory: categorySlug.optional(),
+  district: districtSlug.optional(),
   /** Organization slug ("org-road"), or "none" for reports nobody is assigned to. */
   organizationId: z.union([z.literal("none"), orgSlug]).optional(),
+  /** Hidden by moderation or not. Without it a queue holds both. */
+  visibility: z.enum(["visible", "hidden"]).optional(),
+  /** `open`: only reports with an open flag; `none`: only those without one. */
+  flags: z.enum(["open", "none"]).optional(),
+  /** `1`: only open, visible reports that still need the admin (no priority or no organization yet). */
+  review: z.literal("1").optional(),
+  /** `1`: only open reports and those whose status changed in the last 90 days (what the consoles keep in memory). */
+  recent: z.literal("1").optional(),
+  /** Text search: reference, place, description and district. At most 100 characters. */
+  q: z.string().trim().max(100).optional(),
   sort: z.enum(QUEUE_SORTS).default("priority"),
   limit: z.coerce.number().int().min(1).max(QUEUE_LIMIT_MAX).default(QUEUE_LIMIT_MAX),
+  /** `nextCursor` of the previous page, for the same filters and sort. */
+  cursor: z.string().max(200).optional(),
 });
 export type QueueFilters = z.infer<typeof queueFiltersSchema>;
 

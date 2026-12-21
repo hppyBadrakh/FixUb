@@ -1,6 +1,6 @@
 // Which console lists the browser reads again after "has anything changed?" (src/lib/api/console.ts).
 import { describe, expect, it } from "vitest";
-import { isBehind, withoutMovedAway } from "@/lib/api/console";
+import { isBehind, pagesBehind, withoutMovedAway } from "@/lib/api/console";
 
 const at = (changes: number) => ({ data: { changes }, isValidating: false });
 
@@ -51,5 +51,16 @@ describe("the public list behind a staff console, which may be minutes old", () 
   it("is untouched before the queue has arrived, and for everyone who isn't staff", () => {
     expect(withoutMovedAway(city, undefined, "org-road")).toEqual(city);
     expect(withoutMovedAway(city, undefined, undefined)).toEqual(city);
+  });
+});
+
+describe("a paged list (the admin's Reports and Moderation tables) is read again", () => {
+  it("when any loaded page was read at another change number", () => {
+    expect(pagesBehind([{ changes: 5 }, { changes: 4 }], 5)).toBe(true);
+  });
+
+  it("not when every page is up to date, or nothing has arrived yet", () => {
+    expect(pagesBehind([{ changes: 5 }, { changes: 5 }], 5)).toBe(false);
+    expect(pagesBehind(undefined, 5)).toBe(false);
   });
 });

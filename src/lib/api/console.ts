@@ -10,6 +10,9 @@
 // read at, so a list whose number differs is behind, and only then is it read again. Because the
 // lists themselves are compared, not "did the number move since last time", a reload that failed
 // or a change that landed while a list was loading is noticed at the next check.
+//
+// Paged lists (./paged.ts) are out of reach of SWR's mutate-by-filter, so they hear the number
+// through `onChangeNumber` and compare their pages with `pagesBehind`.
 import { useSWRConfig } from "swr";
 import { ApiError, CONSOLE_REFRESH_MS, useApi, useLiveApi } from "./hooks";
 import type { ChangesResponse, ConsoleAnswer } from "./types";
@@ -32,11 +35,27 @@ export function isBehind(key: unknown, cached: Cached | undefined, latest: numbe
   return (cached?.data as Partial<ChangesResponse> | undefined)?.changes !== latest;
 }
 
+/** Is any loaded page of a paged list from before change number `latest`? */
+export function pagesBehind(pages: readonly Partial<ChangesResponse>[] | undefined, latest: number): boolean {
+  return !!pages?.some((page) => page.changes !== latest);
+}
+
+const listeners = new Set<(latest: number) => void>();
+
+/** Calls `listener` with the change number after every check. Returns the function that stops it. */
+export function onChangeNumber(listener: (latest: number) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 /** Asks every 15 s whether anything changed, and reads the console lists on screen that are behind again. */
 export function useConsoleChanges(on: boolean): void {
   const { cache, mutate } = useSWRConfig();
   useLiveApi<ChangesResponse>(on ? "/api/v1/changes" : null, {
-    onSuccess: ({ changes }) => void mutate((key) => isBehind(key, typeof key === "string" ? cache.get(key) : undefined, changes)),
+    onSuccess: ({ changes }) => {
+      void mutate((key) => isBehind(key, typeof key === "string" ? cache.get(key) : undefined, changes));
+      for (const listener of listeners) listener(changes);
+    },
   });
 }
 

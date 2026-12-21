@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { Building2, ChevronLeft, ChevronRight, Eye, EyeOff, Flag, Inbox, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Building2, ChevronDown, Eye, EyeOff, Flag, Inbox, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState, PageSkeleton, SampleDataPill, useToast } from "@/components/ui/feedback";
 import { FilterChip, SegmentedControl, Select, TextField } from "@/components/ui/form";
@@ -10,17 +10,37 @@ import { Card, Dialog, Sheet } from "@/components/ui/overlay";
 import { ReportTable, sortReports, type SortKey } from "@/components/fixub/data";
 import { CategoryTag, StatusBadge } from "@/components/fixub/status";
 import { uid } from "@/lib/domain/rules";
-import { descriptionOf, isOpen, placeOf } from "@/lib/domain/metrics";
+import { descriptionOf, placeOf } from "@/lib/domain/metrics";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { DISTRICT_META, DISTRICT_ORDER, FLAG_REASON_LABEL, OPEN_STATUSES, PRIORITY_META, PRIORITY_ORDER, STATUS_META, STATUS_ORDER } from "@/lib/meta";
 import { useNow, useStore } from "@/lib/store";
 import type { CategorySlug, FlagReason, Organization, Report } from "@/lib/types";
-import { matchesQuery } from "./home";
+import { useDashboard } from "@/lib/api/dashboard";
+import { useFreshIds } from "@/lib/api/hooks";
+import { usePagedReports, type QueueQuery } from "@/lib/api/paged";
 
-const PAGE = 20;
+/** Open and finished statuses: the two queues of the table, as the server filters them. */
+const OPEN_LIST = ["reported", "investigating", "in_progress"] as const;
+const DONE_LIST = ["resolved", "closed"] as const;
+const PAGE = 50;
 
-/* ================= Reports ================= */
+/** Sorting the server can do for us (so it holds across pages); every other column sorts the rows loaded so far. */
+function serverSort(sort: { key: SortKey; dir: "asc" | "desc" }): "priority" | "oldest" | "newest" | null {
+  if (sort.key === "priority" && sort.dir === "desc") return "priority";
+  if (sort.key === "age") return sort.dir === "desc" ? "oldest" : "newest";
+  return null;
+}
+
+/** The text field's value, once it has stopped changing for a moment: one request per pause, not per key. */
+function useDebounced<T>(value: T, ms = 300): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return v;
+}
 
 export function AdminReports() {
   const { ready, state, freshIds, catalog } = useStore();
@@ -35,42 +55,33 @@ export function AdminReports() {
   const [org, setOrg] = useState("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "priority", dir: "desc" });
-  const [page, setPage] = useState(0);
 
-  const tabRows = useMemo(() => {
-    const r = state.reports;
-    return {
-      // Needs the admin: no priority yet, or no responsible organization yet.
-      review: r.filter((x) => x.visibility === "visible" && isOpen(x) && (!x.priority || !x.organizationId)),
-      open: r.filter((x) => x.visibility === "visible" && isOpen(x)),
-      done: r.filter((x) => x.visibility === "visible" && !isOpen(x)),
-      hidden: r.filter((x) => x.visibility === "hidden"),
-    };
-  }, [state.reports]);
+  // Every filter is applied by the server, over the whole history, and the table reads it page by page.
+  const tabStatuses = tab === "open" ? OPEN_LIST : tab === "done" ? DONE_LIST : null;
+  const search = useDebounced(q.trim());
+  const query = useMemo<QueueQuery>(() => ({
+    review: tab === "review" ? "1" : undefined,
+    visibility: tab === "hidden" ? "hidden" : tab === "review" ? undefined : "visible",
+    status: status !== "all" ? status : tabStatuses?.join(","),
+    priority: priority !== "all" ? priority : undefined,
+    category: cat !== "all" ? cat : undefined,
+    subcategory: sub !== "all" ? sub : undefined,
+    district: district !== "all" ? district : undefined,
+    organizationId: org !== "all" ? org : undefined,
+    q: search || undefined,
+    sort: serverSort(sort) ?? "priority",
+  }), [tab, tabStatuses, status, priority, cat, sub, district, org, search, sort]);
+  const list = usePagedReports(ready ? "/api/v1/admin/reports" : null, query, PAGE);
+  const fresh = useFreshIds(list.reports, "version");
 
-  const rows = useMemo(
-    () =>
-      sortReports(
-        tabRows[tab].filter(
-          (r) =>
-            (cat === "all" || r.category === cat) &&
-            (sub === "all" || r.subcategory === sub) &&
-            (status === "all" || r.status === status) &&
-            (priority === "all" || (priority === "pending" ? !r.priority : r.priority === priority)) &&
-            (district === "all" || r.district === district) &&
-            (org === "all" || (org === "none" ? !r.organizationId : r.organizationId === org)) &&
-            matchesQuery(r, q.trim(), catalog),
-        ),
-        sort,
-        lang,
-        catalog,
-      ),
-    [tabRows, tab, cat, sub, status, priority, district, org, q, sort, lang, catalog],
-  );
+  const rows = useMemo(() => (serverSort(sort) ? list.reports : sortReports(list.reports, sort, lang, catalog)), [list.reports, sort, lang, catalog]);
 
   if (!ready) return <PageSkeleton />;
-  const pageRows = rows.slice(page * PAGE, page * PAGE + PAGE);
-  const reset = () => setPage(0);
+  const statusOptions = tabStatuses ?? STATUS_ORDER;
+  const changeTab = (v: typeof tab) => {
+    setTab(v);
+    setStatus("all");
+  };
 
   return (
     <div className="mx-auto max-w-[1280px] space-y-5 px-4 py-6 md:px-6 lg:px-8">
@@ -87,47 +98,31 @@ export function AdminReports() {
       <SegmentedControl
         label={t("Дараалал", "Queue")}
         value={tab}
-        onChange={(v) => {
-          setTab(v);
-          reset();
-        }}
+        onChange={changeTab}
         options={[
-          { value: "review", label: t(`Хянах (${tabRows.review.length})`, `Needs review (${tabRows.review.length})`) },
-          { value: "open", label: t(`Нээлттэй (${tabRows.open.length})`, `Open (${tabRows.open.length})`) },
-          { value: "done", label: t(`Шийдвэрлэсэн, хаасан (${tabRows.done.length})`, `Resolved & closed (${tabRows.done.length})`) },
-          { value: "hidden", label: t(`Нуусан (${tabRows.hidden.length})`, `Hidden (${tabRows.hidden.length})`) },
+          { value: "review", label: t("Хянах", "Needs review") },
+          { value: "open", label: t("Нээлттэй", "Open") },
+          { value: "done", label: t("Шийдвэрлэсэн, хаасан", "Resolved & closed") },
+          { value: "hidden", label: t("Нуусан", "Hidden") },
         ]}
         className="max-w-full flex-wrap"
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
-        <TextField
-          label={t("Хайх", "Search")}
-          value={q}
-          onChange={(v) => {
-            setQ(v);
-            reset();
-          }}
-          onClear={() => setQ("")}
-          placeholder={t("Дугаар, газар, тайлбар", "Reference, place, text")}
-        />
+        <TextField label={t("Хайх", "Search")} value={q} onChange={setQ} onClear={() => setQ("")} placeholder={t("Дугаар, газар, тайлбар", "Reference, place, text")} />
         <Select
           label={t("Ангилал", "Category")}
           value={cat}
           onChange={(v) => {
             setCat(v);
             setSub("all");
-            reset();
           }}
           options={[{ value: "all", label: t("Бүх ангилал", "All categories") }, ...catalog.list.map((c) => ({ value: c.id, label: pick(c.name) }))]}
         />
         <Select
           label={t("Дэд ангилал", "Subcategory")}
           value={sub}
-          onChange={(v) => {
-            setSub(v);
-            reset();
-          }}
+          onChange={setSub}
           options={[
             { value: "all", label: cat === "all" ? t("Эхлээд ангилал сонгоно", "Choose a category first") : t("Бүгд", "All") },
             ...(catalog.get(cat)?.subcategories ?? []).map((x) => ({ value: x.id, label: pick(x.name) })),
@@ -136,19 +131,13 @@ export function AdminReports() {
         <Select
           label={t("Төлөв", "Status")}
           value={status}
-          onChange={(v) => {
-            setStatus(v);
-            reset();
-          }}
-          options={[{ value: "all", label: t("Бүх төлөв", "All statuses") }, ...STATUS_ORDER.map((x) => ({ value: x, label: pick(STATUS_META[x].label) }))]}
+          onChange={setStatus}
+          options={[{ value: "all", label: t("Бүх төлөв", "All statuses") }, ...statusOptions.map((x) => ({ value: x, label: pick(STATUS_META[x].label) }))]}
         />
         <Select
           label={t("Ач холбогдол", "Priority")}
           value={priority}
-          onChange={(v) => {
-            setPriority(v);
-            reset();
-          }}
+          onChange={setPriority}
           options={[
             { value: "all", label: t("Бүгд", "All") },
             { value: "pending", label: t("Хянагдаж байна", "Pending review") },
@@ -158,19 +147,13 @@ export function AdminReports() {
         <Select
           label={t("Дүүрэг", "District")}
           value={district}
-          onChange={(v) => {
-            setDistrict(v);
-            reset();
-          }}
+          onChange={setDistrict}
           options={[{ value: "all", label: t("Бүх дүүрэг", "All districts") }, ...DISTRICT_ORDER.map((d) => ({ value: d, label: pick(DISTRICT_META[d].label) }))]}
         />
         <Select
           label={t("Хариуцагч", "Organization")}
           value={org}
-          onChange={(v) => {
-            setOrg(v);
-            reset();
-          }}
+          onChange={setOrg}
           options={[
             { value: "all", label: t("Бүгд", "All") },
             { value: "none", label: t("Хуваарилаагүй", "Unassigned") },
@@ -180,7 +163,10 @@ export function AdminReports() {
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-caption text-ink-subtle">
-          {t("Шүүлтүүр нь доорх хүснэгтэд хамаарна. Баганын гарчиг дээр дарж эрэмбэлнэ.", "Filters apply to the table below. Select a column heading to sort.")}
+          {t(
+            "Шүүлтүүр, хайлт бүх түүхэнд хамаарна. Ач холбогдол, огноогоор эрэмбэлбэл бүх жагсаалтад үйлчилнэ; бусад багана зөвхөн ачаалсан мөрүүдийг эрэмбэлнэ.",
+            "Filters and search cover the whole history. Sorting by priority or date applies to the whole list; other columns sort the rows loaded so far.",
+          )}
         </p>
         <Select
           label={t("Эрэмбэлэх", "Sort by")}
@@ -195,9 +181,7 @@ export function AdminReports() {
             { value: "priority:desc", label: t("Ач холбогдол (яаралтай эхэндээ)", "Priority (most urgent first)") },
             { value: "age:desc", label: t("Илгээсэн огноо (хуучин эхэндээ)", "Submitted (oldest first)") },
             { value: "age:asc", label: t("Илгээсэн огноо (шинэ эхэндээ)", "Submitted (newest first)") },
-            { value: "status:asc", label: t("Төлөв", "Status") },
-            { value: "category:asc", label: t("Ангилал, дэд ангилал", "Category and subcategory") },
-            ...(["priority:desc", "age:desc", "age:asc", "status:asc", "category:asc"].includes(`${sort.key}:${sort.dir}`)
+            ...(["priority:desc", "age:desc", "age:asc"].includes(`${sort.key}:${sort.dir}`)
               ? []
               : [{ value: `${sort.key}:${sort.dir}`, label: t("Хүснэгтийн эрэмбэ", "Table column") }]),
           ]}
@@ -205,32 +189,35 @@ export function AdminReports() {
       </div>
 
       <Card flush>
-        {rows.length === 0 ? (
+        {list.isLoading ? (
+          <PageSkeleton />
+        ) : list.error && rows.length === 0 ? (
+          <EmptyState icon={Inbox} title={t("Ачаалж чадсангүй", "Couldn't load the reports")}>
+            <Button onClick={() => void list.mutate()}>{t("Дахин оролдох", "Try again")}</Button>
+          </EmptyState>
+        ) : rows.length === 0 ? (
           <EmptyState icon={Inbox} title={tab === "review" ? t("Бүх мэдээлэл хянагдсан", "Everything is reviewed and assigned") : t("Тохирох мэдээлэл алга", "No reports match these filters")} />
         ) : (
           <>
             <ReportTable
-              rows={pageRows}
+              rows={rows}
               state={state}
               now={now}
               sort={sort}
               onSort={(k) => setSort((p) => ({ key: k, dir: p.key === k && p.dir === "desc" ? "asc" : "desc" }))}
               hrefFor={(id) => `/admin/reports/${id}`}
-              fresh={freshIds}
+              fresh={new Set([...fresh, ...freshIds])}
               caption={t("Мэдээллийн дараалал", "Report queue")}
             />
             <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
-              <p className="text-small text-ink-muted tnum">
-                {page * PAGE + 1}–{Math.min(rows.length, page * PAGE + PAGE)} {t("/", "of")} {rows.length}
+              <p className="text-small text-ink-muted tnum" aria-live="polite">
+                {list.hasMore ? t(`${rows.length} ачаалсан · цааш нь байна`, `${rows.length} loaded · more available`) : t(`Нийт ${rows.length}`, `${rows.length} in all`)}
               </p>
-              <div className="flex gap-2">
-                <Button size="sm" icon={ChevronLeft} disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                  {t("Өмнөх", "Previous")}
+              {list.hasMore && (
+                <Button size="sm" iconEnd={ChevronDown} loading={list.isLoadingMore} onClick={() => void list.loadMore()}>
+                  {t("Цааш ачаалах", "Load more")}
                 </Button>
-                <Button size="sm" iconEnd={ChevronRight} disabled={(page + 1) * PAGE >= rows.length} onClick={() => setPage((p) => p + 1)}>
-                  {t("Дараах", "Next")}
-                </Button>
-              </div>
+              )}
             </div>
           </>
         )}
@@ -252,6 +239,8 @@ export function AdminOrganizations() {
   const [editing, setEditing] = useState<Organization | null>(null);
   const [newUnit, setNewUnit] = useState({ mn: "", en: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Open reports per organization, counted in SQL over every report.
+  const dashboard = useDashboard("admin", 7);
 
   if (!ready) return <PageSkeleton />;
 
@@ -312,6 +301,9 @@ export function AdminOrganizations() {
       <div className="grid gap-4 lg:grid-cols-2">
         {state.organizations.map((o) => {
           const open = state.reports.filter((r) => r.organizationId === o.id && OPEN_STATUSES.includes(r.status) && r.visibility === "visible");
+          const openCount = dashboard ? dashboard.workload.filter((w) => w.organizationId === o.id).reduce((n, w) => n + w.open, 0) : open.length;
+          const openIn = (u: { id: string }) =>
+            dashboard ? (dashboard.workload.find((w) => w.organizationId === o.id && w.unitId === u.id)?.open ?? 0) : open.filter((r) => r.unitId === u.id).length;
           const staff = state.users.filter((u) => u.organizationId === o.id);
           return (
             <Card
@@ -322,7 +314,7 @@ export function AdminOrganizations() {
                   {pick(o.name)}
                 </span>
               }
-              subtitle={o.isActive ? `${open.length} ${t("нээлттэй ажил", "open reports")} · ${staff.length} ${t("ажилтан", "staff")}` : t("Идэвхгүй — шинэ хуваарилалт авахгүй", "Inactive — gets no new assignments")}
+              subtitle={o.isActive ? `${openCount} ${t("нээлттэй ажил", "open reports")} · ${staff.length} ${t("ажилтан", "staff")}` : t("Идэвхгүй — шинэ хуваарилалт авахгүй", "Inactive — gets no new assignments")}
               actions={
                 <>
                   <IconButton
@@ -345,7 +337,7 @@ export function AdminOrganizations() {
                   <li key={u.id} className="flex items-center justify-between gap-2 text-small">
                     <span>{pick(u.name)}</span>
                     <span className="text-ink-subtle tnum">
-                      {open.filter((r) => r.unitId === u.id).length} {t("нээлттэй", "open")}
+                      {openIn(u)} {t("нээлттэй", "open")}
                     </span>
                   </li>
                 ))}
@@ -441,21 +433,22 @@ export function AdminOrganizations() {
 /* ================= Moderation ================= */
 
 export function AdminModeration() {
-  const { ready, state, act: store, freshIds } = useStore();
+  const { ready, act: store, freshIds } = useStore();
   const { lang, t, pick } = useT();
   const toast = useToast();
   const now = useNow();
   const [tab, setTab] = useState<"flagged" | "auto" | "hidden">("flagged");
   const [confirm, setConfirm] = useState<Report | null>(null);
 
-  const lists = useMemo(() => {
-    const open = (r: Report) => r.flags.some((f) => f.status === "open");
-    return {
-      flagged: state.reports.filter((r) => r.visibility === "visible" && open(r)),
-      auto: state.reports.filter((r) => r.visibility === "hidden" && open(r)),
-      hidden: state.reports.filter((r) => r.visibility === "hidden" && !open(r)),
-    };
-  }, [state.reports]);
+  // Each queue is read from the server, page by page, over the whole history.
+  const queues = {
+    flagged: { visibility: "visible", flags: "open", sort: "oldest" },
+    auto: { visibility: "hidden", flags: "open", sort: "oldest" },
+    hidden: { visibility: "hidden", flags: "none", sort: "newest" },
+  } as const;
+  const query = useMemo<QueueQuery>(() => queues[tab], [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = usePagedReports(ready ? "/api/v1/admin/reports" : null, query, 50);
+  const fresh = useFreshIds(list.reports, "version");
 
   if (!ready) return <PageSkeleton />;
 
@@ -474,7 +467,7 @@ export function AdminModeration() {
     });
   };
 
-  const rows = lists[tab];
+  const rows = list.reports;
   return (
     <div className="mx-auto max-w-[1080px] space-y-5 px-4 py-6 md:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -494,12 +487,14 @@ export function AdminModeration() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: "flagged", label: t(`Мэдэгдсэн (${lists.flagged.length})`, `Flagged (${lists.flagged.length})`) },
-          { value: "auto", label: t(`Автоматаар нуусан (${lists.auto.length})`, `Auto-hidden (${lists.auto.length})`) },
-          { value: "hidden", label: t(`Нуусан (${lists.hidden.length})`, `Hidden (${lists.hidden.length})`) },
+          { value: "flagged", label: t("Мэдэгдсэн", "Flagged") },
+          { value: "auto", label: t("Автоматаар нуусан", "Auto-hidden") },
+          { value: "hidden", label: t("Нуусан", "Hidden") },
         ]}
       />
-      {rows.length === 0 ? (
+      {list.isLoading ? (
+        <PageSkeleton />
+      ) : rows.length === 0 ? (
         <Card>
           <EmptyState icon={ShieldCheck} title={t("Хийх зүйл алга", "All clear")}>
             {t("Энэ дараалалд шалгах мэдээлэл алга.", "Nothing in this queue needs review.")}
@@ -513,7 +508,7 @@ export function AdminModeration() {
               open.reduce<Record<string, number>>((acc, f) => ({ ...acc, [f.reason]: (acc[f.reason] ?? 0) + 1 }), {}),
             );
             return (
-              <li key={r.id} className={`rounded-md border border-line bg-surface p-4 shadow-xs ${freshIds.has(r.id) ? "fx-fresh" : ""}`}>
+              <li key={r.id} className={`rounded-md border border-line bg-surface p-4 shadow-xs ${(fresh.has(r.id) || freshIds.has(r.id)) ? "fx-fresh" : ""}`}>
                 <div className="flex flex-wrap items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -551,6 +546,13 @@ export function AdminModeration() {
             );
           })}
         </ul>
+      )}
+      {list.hasMore && (
+        <div className="flex justify-center">
+          <Button iconEnd={ChevronDown} loading={list.isLoadingMore} onClick={() => void list.loadMore()}>
+            {t("Цааш ачаалах", "Load more")}
+          </Button>
+        </div>
       )}
 
       <Dialog

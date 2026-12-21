@@ -3,6 +3,8 @@
 // `organizationId` is ignored: the organization always comes from the session, so another
 // organization's reports are never in the answer.
 //
+// `?cursor=` and `nextCursor` page the same way (see admin/reports).
+//
 // Organization staff and managers only: 401 when signed out, 403 for everyone else.
 import type { ConsoleAnswer, ReportsResponse } from "@/lib/api/types";
 import { getActor, requireRole } from "@/server/actor";
@@ -10,8 +12,8 @@ import { api } from "@/server/api";
 import { lastChange } from "@/server/changes";
 import { withDb } from "@/server/db";
 import { parseSearchParams } from "@/server/parse";
-import { queueOrder, queueWhere } from "@/server/queries/queues";
-import { loadReports, whereAssignedTo } from "@/server/queries/reports";
+import { loadQueuePage } from "@/server/queries/queues";
+import { whereAssignedTo } from "@/server/queries/reports";
 import { queueFiltersSchema } from "@/server/schemas";
 
 export async function GET(request: Request) {
@@ -22,7 +24,7 @@ export async function GET(request: Request) {
       const filters = parseSearchParams(queueFiltersSchema, request);
       // Without a membership `whereAssignedTo` matches nothing: never fall back to "everything".
       const mine = whereAssignedTo(staff.memberships.map((m) => m.organizationId));
-      return { changes, reports: await loadReports(db, staff, queueWhere(filters, mine), { orderBy: queueOrder(filters.sort), limit: filters.limit }) };
+      return { changes, ...(await loadQueuePage(db, staff, filters, mine)) };
     }),
   );
 }

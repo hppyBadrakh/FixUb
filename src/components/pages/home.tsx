@@ -17,8 +17,8 @@ import { formatHours } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { Catalog } from "@/lib/catalog";
 import { DISTRICT_META, ICONS, OPEN_STATUSES } from "@/lib/meta";
-import { fetchApi } from "@/lib/api/hooks";
-import type { ReportsResponse } from "@/lib/api/types";
+import { fetchApi, useApi } from "@/lib/api/hooks";
+import type { ReportResponse, ReportsResponse, StatisticsResponse } from "@/lib/api/types";
 import { useNow, useStore } from "@/lib/store";
 import type { CategorySlug, Report, ReportStatus, StatusTimelineEvent } from "@/lib/types";
 
@@ -61,7 +61,7 @@ export function matchesQuery(r: Report, q: string, catalog: Catalog) {
 }
 
 export function HomeExplorer() {
-  const { ready, state, freshIds, catalog } = useStore();
+  const { ready, state, freshIds, catalog, setMapView } = useStore();
   const { lang, t, pick } = useT();
   const router = useRouter();
   const params = useSearchParams();
@@ -97,7 +97,14 @@ export function HomeExplorer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deferredQ]);
 
-  const publicReports = useMemo(() => state.reports.filter((r) => r.visibility === "visible"), [state.reports]);
+  // The list holds the map's area (see setMapView). A report picked by a link (?sel=) may lie
+  // outside it: it is read on its own and added.
+  const listedSelected = selectedId ? state.reports.some((r) => r.id === selectedId) : true;
+  const selectedOnly = useApi<ReportResponse>(ready && selectedId && !listedSelected ? `/api/v1/reports/${selectedId}` : null).data?.report;
+  const publicReports = useMemo(
+    () => [...state.reports, ...(selectedOnly ? [selectedOnly] : [])].filter((r) => r.visibility === "visible"),
+    [state.reports, selectedOnly],
+  );
   const base = useMemo(
     () =>
       publicReports.filter(
@@ -114,7 +121,9 @@ export function HomeExplorer() {
     const n = (list: ReportStatus[]) => base.filter((r) => list.includes(r.status)).length;
     return { open: n(TAB_STATUSES.open), fixed: n(TAB_STATUSES.fixed), all: n(TAB_STATUSES.all) };
   }, [base]);
-  const stats = useMemo(() => summarize(publicReports, now, 30), [publicReports, now]);
+  // The headline numbers cover every report, not the map's area: counted in SQL, like the statistics page.
+  const serverStats = useApi<StatisticsResponse>("/api/v1/statistics?days=30", { refreshInterval: 60_000 }).data;
+  const stats = useMemo(() => serverStats?.summary ?? summarize(publicReports, now, 30), [serverStats, publicReports, now]);
   const recentlyFixed = useMemo(
     () =>
       publicReports
@@ -173,6 +182,7 @@ export function HomeExplorer() {
       compact
       // The map's work waits for the visitor's first touch: see ReportMap's loadOn.
       loadOn="interaction"
+      onViewport={setMapView}
     />
   );
   const countLine = (
