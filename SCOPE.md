@@ -24,7 +24,7 @@ FixUB is the middleman: it receives, triages, routes and publishes.
 ## Out of scope (current)
 
 - Any connection to a real government body. No organization has agreed to act on reports yet; the sample organizations are fictional.
-- Email, SMS or push notifications (in-app notifications exist).
+- Email or SMS notifications (the bell and push messages exist).
 - Emergency handling. FixUB is not an emergency service.
 - Proof that a photo is genuine. Camera-only capture discourages abuse and can't guarantee it.
 
@@ -46,7 +46,7 @@ Staff who open another organization's report get "doesn't exist".
 2. **Duplicate check.** Nearby similar reports are shown. The citizen is warned, not blocked.
 3. **Triage.** An admin sets the priority (low, medium, high or critical, with an optional internal note) and assigns an organization and unit. The category suggests the owner.
 4. **Work.** Staff move the report through the lifecycle and add public notes. A completion photo is optional.
-5. **Verdict.** After `resolved`, the reporter and the people who said "me too" answer "fixed" or "not fixed". A new resolution starts a fresh round of answers. When "not fixed" outnumbers "fixed", the report is marked disputed and the organization's manager and the admins are notified.
+5. **Verdict.** After `resolved`, the reporter and the people who said "me too" answer "fixed" or "not fixed". A new resolution starts a fresh round of answers. When "not fixed" outnumbers "fixed", the report is marked disputed and the reporter, the organization's manager and the admins are notified.
 6. **Reopen.** A manager moves a `resolved` report back to `investigating`. An admin can reopen a `closed` report.
 7. **Moderation.** Any user can flag a report. Three open flags hide it. Admins hide, restore or dismiss.
 8. **Reporting.** Admins review statistics and the activity feed.
@@ -73,7 +73,7 @@ Rules:
 
 ## Known gaps (to fix)
 
-- Notifications are in the app only (the bell). There is no email, SMS or push.
+- Notifications are the bell and push messages. There is no email or SMS.
 - A dispute ("still broken" outnumbers "fixed") alerts the manager and admins; it does not reopen the report by itself.
 - Overdue is shown in the consoles from fixed targets per priority. Nothing escalates or closes automatically.
 - Review before publication exists as a switch (`REVIEW_BEFORE_PUBLIC`) and is off by default: decide it before real use.
@@ -86,5 +86,5 @@ Done: a real backend (Cloudflare D1), Google sign-in, server-side role checks, a
 
 1. Go live: the checklist is in the README, "Going live". The pilot, partner and daily-operations documents are in `docs/`.
 2. Fix the gaps above.
-3. Add notifications.
+3. Notifications by email or SMS, if needed (the bell and push messages exist).
 4. Connect real organizations.

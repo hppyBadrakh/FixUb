@@ -54,6 +54,39 @@ export function notify(
   w.afterCommit((results) => pushLater((results[at] as { id: number }[]).map((r) => r.id)));
 }
 
+/**
+ * Tells a reporter that someone else said "me too" on their report. A busy report would bury
+ * them in these, so there is at most one unread "me too" notification per report: a further
+ * "me too" updates its count (`{ total }`: everyone who has said it so far) and moves it to the
+ * top of the bell instead of adding a line, and only the first one goes to their phone. Once
+ * they have read it, the next "me too" starts a new one.
+ *
+ * Call it after the confirmation is queued, so that the count includes it.
+ */
+export async function notifyConfirmed(db: Db, w: Writes, reporterId: string | null, reportId: string, except: string): Promise<void> {
+  if (!reporterId || reporterId === except) return;
+  const unread = and(
+    eq(notifications.userId, reporterId),
+    eq(notifications.reportId, reportId),
+    eq(notifications.type, "report.confirmed" satisfies NotificationType),
+    isNull(notifications.readAt),
+  );
+  const data = sql`json_object('total', (SELECT count(*) FROM ${reportConfirmations} WHERE ${reportConfirmations.reportId} = ${reportId}))`;
+  const [open] = await db.select({ id: notifications.id }).from(notifications).where(unread).orderBy(desc(notifications.id)).limit(1);
+  if (open) {
+    // Read in the meantime: plan runs again and starts a new one.
+    w.expect(sql`EXISTS (SELECT 1 FROM ${notifications} WHERE ${notifications.id} = ${open.id} AND ${notifications.readAt} IS NULL)`);
+    w.add(db.update(notifications).set({ data, createdAt: new Date() }).where(eq(notifications.id, open.id)));
+    return;
+  }
+  // Two at the same moment: the second runs again and counts itself into the first one's line.
+  w.expect(sql`NOT EXISTS (SELECT 1 FROM ${notifications} WHERE ${unread})`);
+  const at = w.add(
+    db.insert(notifications).values({ userId: reporterId, type: "report.confirmed", reportId, data }).returning({ id: notifications.id }),
+  );
+  w.afterCommit((results) => pushLater((results[at] as { id: number }[]).map((r) => r.id)));
+}
+
 /** The people who work for an organization (optionally only its managers). */
 export async function staffOf(db: Db, organizationId: string | null, only?: "managers"): Promise<string[]> {
   if (!organizationId) return [];

@@ -14,6 +14,7 @@ import { GET as oneReport } from "@/app/api/v1/reports/[id]/route";
 import { auditEvents, counters, notifications, organizations, reportImages, reports as reportsTable, reportStatusEvents, users } from "@/db/schema";
 import { whereInBox } from "@/server/queries/reports";
 import { CONSENT_VERSION } from "@/lib/meta";
+import { notificationText } from "@/lib/notification-text";
 import { withMySignals } from "@/lib/my-signals";
 import type { AppNotification, MySignalsResponse, NotificationsResponse } from "@/lib/api/types";
 import type { Report, StatusTimelineEvent } from "@/lib/types";
@@ -246,6 +247,14 @@ describe("the full loop: report → priority → assign → resolve → confirm"
     expect(last).toMatchObject({ from: "in_progress", to: "resolved", note: "Нүхийг нөхлөө", photoId, actorKind: "org_staff" });
     expect(last.actorLabel.en).toBe("Road Maintenance (demo)");
     expect(JSON.stringify(report)).not.toContain("Бат-Эрдэнэ");
+
+    // The reporter and the "me too" people are told what was done, with the note and the photo.
+    for (const persona of ["citizen", "otherCitizen"] as const) {
+      const [told] = (await bell(persona, id)).about.filter((n) => n.data.to === "resolved");
+      expect(told.data).toEqual({ to: "resolved", note: "Нүхийг нөхлөө", photo: true });
+    }
+    const [toReporter] = (await bell("citizen", id)).about;
+    expect(notificationText(toReporter, "en")).toBe(`Your report ${report.ref} is now: resolved — “Нүхийг нөхлөө” · with a photo of the repair`);
   });
 
   it("two people saving at once: the second one gets a conflict", async () => {
@@ -311,6 +320,7 @@ describe("the full loop: report → priority → assign → resolve → confirm"
     const reporter = await bell("citizen", id);
     expect(reporter.about.every((n) => n.ownReport)).toBe(true);
     expect(reporter.about.map((n) => `${n.type}${n.data.to ? `:${n.data.to as string}` : ""}`).reverse()).toEqual([
+      "report.confirmed",
       "report.reviewed",
       "report.assigned",
       "report.status:in_progress",
@@ -328,7 +338,7 @@ describe("the full loop: report → priority → assign → resolve → confirm"
     expect((await bell("otherCitizen", id)).about.map((n) => `${n.type}:${n.data.to as string}`)).toEqual(["report.status:resolved", "report.status:resolved"]);
     expect((await bell("admin", id)).about.map((n) => n.type)).toEqual(["report.disputed"]);
 
-    expect(reporter.unread).toBeGreaterThanOrEqual(6);
+    expect(reporter.unread).toBeGreaterThanOrEqual(7);
     ok(await as("citizen", () => markNotificationsRead({})));
     expect((await bell("citizen", id)).unread).toBe(0);
     expect((await bell("otherCitizen", id)).unread).toBeGreaterThan(0);
@@ -461,6 +471,48 @@ describe("me too", () => {
   });
 });
 
+describe("the reporter hears about “me too”", () => {
+  afterAll(cleanUpReports);
+  afterAll(signOutEveryone);
+
+  const told = async (reportId: string) =>
+    (await bell("citizen", reportId)).about.map((n) => ({ type: n.type, total: n.data.total, read: n.read, own: n.ownReport }));
+
+  it("one line per report that counts up until it is read, then a new one", async () => {
+    const id = await makeReport({ reporter: "citizen" });
+    ok(await as("otherCitizen", () => toggleMeToo({ reportId: id })));
+    expect(await told(id)).toEqual([{ type: "report.confirmed", total: 1, read: false, own: true }]);
+    const [first] = (await bell("citizen", id)).about;
+    expect(notificationText(first, "en")).toBe(`Your report ${first.reportRef}: someone else saw this problem too`);
+    expect(first.data).toEqual({ total: 1 }); // a count, never who
+
+    ok(await as("roadStaff", () => toggleMeToo({ reportId: id })));
+    expect(await told(id)).toEqual([{ type: "report.confirmed", total: 2, read: false, own: true }]);
+    expect(notificationText((await bell("citizen", id)).about[0], "en")).toBe(`Your report ${first.reportRef}: 2 other people saw this problem too`);
+
+    // Taking a "me too" back is not news.
+    ok(await as("roadStaff", () => toggleMeToo({ reportId: id })));
+    expect(await told(id)).toEqual([{ type: "report.confirmed", total: 2, read: false, own: true }]);
+
+    // Once read, the next one starts a new line.
+    ok(await as("citizen", () => markNotificationsRead({})));
+    ok(await as("lightStaff", () => toggleMeToo({ reportId: id })));
+    expect(await told(id)).toEqual([
+      { type: "report.confirmed", total: 2, read: false, own: true },
+      { type: "report.confirmed", total: 2, read: true, own: true },
+    ]);
+    // Only the reporter is told.
+    expect((await bell("otherCitizen", id)).about).toEqual([]);
+  });
+
+  it("two at the same moment make one line that counts both", async () => {
+    const id = await makeReport({ reporter: "citizen" });
+    const results = await Promise.all((["otherCitizen", "lightStaff"] as const).map((p) => as(p, () => toggleMeToo({ reportId: id }))));
+    results.forEach((result) => ok(result));
+    expect(await told(id)).toEqual([{ type: "report.confirmed", total: 2, read: false, own: true }]);
+  });
+});
+
 describe("answers on a resolved report", () => {
   afterAll(cleanUpReports);
   afterAll(signOutEveryone);
@@ -484,6 +536,11 @@ describe("answers on a resolved report", () => {
         .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, "report.disputed"))),
     );
     expect(disputes).toEqual([{ metadata: { fixed: 1, notFixed: 2 } }]);
+
+    // The reporter is told too, once, as their own report.
+    const toReporter = (await bell("otherCitizen", id)).about.filter((n) => n.type === "report.disputed");
+    expect(toReporter).toHaveLength(1);
+    expect(notificationText(toReporter[0], "en")).toBe(`Your report ${toReporter[0].reportRef}: citizens say it is still broken`);
   });
 });
 

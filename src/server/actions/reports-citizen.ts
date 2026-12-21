@@ -20,7 +20,7 @@ import { getActor, requireActor } from "@/server/actor";
 import { atomically } from "@/server/atomic";
 import { recordChange } from "@/server/changes";
 import { AppError, constraintKind } from "@/server/errors";
-import { adminIds, notify, staffOf } from "@/server/notifications";
+import { adminIds, notify, notifyConfirmed, staffOf } from "@/server/notifications";
 import { attachReportPhotos } from "@/server/photos";
 import { isPublic } from "@/server/queries/reports";
 import { rateLimit } from "@/server/rate-limit";
@@ -130,6 +130,8 @@ export async function toggleMeToo(input: unknown) {
           .set({ confirmationCount: sql`(SELECT count(*) FROM ${reportConfirmations} WHERE ${reportConfirmations.reportId} = ${report.id})` })
           .where(eq(reports.id, report.id)),
       );
+      // The reporter hears that someone else sees it too; taking a "me too" back is not news.
+      if (!already) await notifyConfirmed(db, w, report.reporterId, report.id, actor.id);
       return { confirmed: !already };
     });
   });
@@ -139,7 +141,7 @@ export async function toggleMeToo(input: unknown) {
  * "Fixed" or "still broken" on a resolved report; `null` takes the answer back. Only the people
  * the report concerns may answer: its reporter and those who said "me too". It never changes
  * the official status, but when "still broken" overtakes "fixed" the report is marked disputed
- * and the organization's managers and the admins are told.
+ * and the reporter, the organization's managers and the admins are told.
  */
 export async function setVerdict(input: unknown) {
   return action(verdictSchema, input, async ({ db, input }) => {
@@ -199,14 +201,14 @@ export async function setVerdict(input: unknown) {
         );
       }
 
-      // More "still broken" than "fixed": tell the people who can act, once per resolution.
+      // More "still broken" than "fixed": tell the reporter and the people who can act, once per resolution.
       const fixed = others("fixed") + (input.verdict === "fixed" ? 1 : 0);
       const notFixed = others("not_fixed") + (input.verdict === "not_fixed" ? 1 : 0);
       if (!report.disputedAt && notFixed > fixed) {
         w.add(db.update(reports).set({ disputedAt: new Date() }).where(eq(reports.id, report.id)));
         w.add(db.insert(auditEvents).values({ actorId: null, action: "report.disputed", targetType: "report", targetId: report.id, metadata: { fixed, notFixed } }));
         const managers = await staffOf(db, report.organizationId, "managers");
-        notify(db, w, [...managers, ...(await adminIds(db))], "report.disputed", report.id, {}, actor.id);
+        notify(db, w, [report.reporterId, ...managers, ...(await adminIds(db))], "report.disputed", report.id, {}, actor.id);
       }
       return {};
     });

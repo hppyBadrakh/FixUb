@@ -198,7 +198,14 @@ export interface AccountsResponse {
 
 /* ---- GET /api/v1/notifications ---- */
 
-export type NotificationType = "report.status" | "report.reviewed" | "report.assigned" | "report.disputed" | "report.hidden" | "report.restored";
+export type NotificationType =
+  | "report.status"
+  | "report.reviewed"
+  | "report.assigned"
+  | "report.confirmed"
+  | "report.disputed"
+  | "report.hidden"
+  | "report.restored";
 
 /** One line behind the bell. It never names a person. */
 export interface AppNotification {
@@ -209,7 +216,11 @@ export interface AppNotification {
   reportRef: string | null;
   /** The reader filed this report (the text then says "your report"). */
   ownReport: boolean;
-  /** For "report.status": `{ to, reason? }`. For "report.assigned": `{ organizationId }` (slug). */
+  /**
+   * For "report.status": `{ to, reason?, note?, photo? }` (the public note and whether a completion
+   * photo came with it). For "report.assigned": `{ organizationId }` (slug). For "report.confirmed":
+   * `{ total }`, how many people have said "me too" so far.
+   */
   data: Record<string, unknown>;
   read: boolean;
   createdAt: number;
