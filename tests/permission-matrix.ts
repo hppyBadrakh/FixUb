@@ -239,6 +239,7 @@ export const ROUTES: Record<string, RouteRule> = {
   },
   "admin/users": { allowed: ["admin"] },
   "admin/accounts": { allowed: ["admin"] },
+  "admin/migrations": { allowed: ["admin"] },
   "staff/dashboard": { allowed: ["org_staff", "org_manager"] },
   "staff/reports": { allowed: ["org_staff", "org_manager"] },
   "staff/activity": { allowed: ["org_staff", "org_manager"] },
