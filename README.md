@@ -587,6 +587,34 @@ What keeps the site running, what it costs, and what to do before real traffic.
   logs by these prefixes. There is no outside error-tracking service or paging: nobody is woken
   up, someone has to look.
 
+### Traffic tests
+
+Both are read-only and signed out, and both send the header `X-Synthetic-Traffic: 1`.
+
+- **Every day**: `scripts/traffic/synthetic.mjs`, about 1,000 random requests from GitHub
+  (`.github/workflows/traffic.yml`). It shows that the site is healthy.
+- **By hand**: `npm run traffic:ramp` (`scripts/traffic/ramp.mjs`) raises the number of requests a
+  second step by step and reports the highest step that was still good: under 1% failed and 95%
+  answered within 500 ms. It asks a local `npm run preview` unless you add
+  `-- --url https://ubfix.site`. It sends at most 1,000 requests (`--budget`, never more than
+  5,000) and stops when Cloudflare refuses one, so it is safe on the free plan. The free plan's
+  limits are counted per account: a test of the staging site uses up the same day.
+
+Results on ubfix.site with 3 public reports, the same 771 requests before and after the shared
+cache (`src/server/shared-cache.ts`) went live on 2026-12-21. Nothing failed and no limit was found:
+
+| | Before | After |
+| --- | --- | --- |
+| At 40 requests a second (about 800 visitors at the same time): p50 / p95 | 109 / 217 ms | 17 / 26 ms |
+| Public report list, p50 | 202 ms | 17 ms |
+| D1 queries | about 2,980 | about 90 |
+| D1 rows read | about 31,000 | about 870 |
+
+That was one computer in Ulaanbaatar for 50 seconds, so every request shared one cache: close to the
+best case. It says nothing about the consoles, whose lists are not cached, or about the site with
+hundreds of reports. The daily allowance is the real limit: 40 requests a second use up the free
+plan's 100,000 in about 42 minutes.
+
 ### Backups
 
 The repository is public, so a database dump must never be stored as a workflow artifact.
