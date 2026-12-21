@@ -205,13 +205,18 @@ Rules that go beyond the status lifecycle (`src/lib/domain/lifecycle.ts`):
 
 - **Notifications (the bell).** Written in the same atomic batch as the change they report
   (`notify()` in `src/server/notifications.ts`), never naming a person:
-  the reporter hears about the review, the assignment, every status change, and hiding or
-  restoring; people who said "me too" are asked when it is resolved; the organization's staff
-  hear about an assignment; its managers and the admins hear about a dispute. Nobody is told
-  about what they did themselves. There is no email yet.
+  the reporter hears about the review, the assignment, every status change (with the staff's
+  public note and whether a completion photo came with it), hiding or restoring, a dispute, and
+  other people saying "me too"; people who said "me too" are asked when it is resolved; the
+  organization's staff hear about an assignment; its managers and the admins hear about a
+  dispute. Nobody is told about what they did themselves. There is no email yet.
+- **"Me too" for the reporter** (`notifyConfirmed()`): one unread line per report that counts
+  up ("3 other people saw this problem too") and moves to the top of the bell, instead of one
+  line per person. Only the first goes to the phone. Once read, the next "me too" starts a new
+  line. Taking a "me too" back tells nobody.
 - **"Is it actually fixed?"** Only the reporter and people who said "me too" may answer. When
   "still broken" overtakes "fixed", the report is marked **disputed** (`reports.disputed_at`):
-  the manager and admins are notified once, the consoles count it, and the next status change
+  the reporter, the manager and admins are notified once, the consoles count it, and the next status change
   clears it. The official status stays the staff's decision.
 - **Response targets.** `RESPONSE_TARGET_DAYS` in `src/lib/meta.ts` (critical 2, high 7, medium
   14, low 30 days after the priority is set). An open report past its target is **overdue** in
@@ -405,8 +410,9 @@ Network) and reload. Real phones can only be tried on the deployed site.
 
 ### Push notifications
 
-Every notification of the bell (a report's status changed, it was assigned, citizens dispute a fix,
-it was hidden or restored) also arrives on the phones and computers where the person turned push on.
+Every notification of the bell (a report's status changed, it was assigned, someone else said "me
+too", citizens dispute a fix, it was hidden or restored) also arrives on the phones and computers
+where the person turned push on. A "me too" that only updates the count of an unread one doesn't.
 
 - **Turning it on**: the menu's **Notifications on this device** switch, or **Turn on** at the top of
   the bell. The browser asks for permission once. It is per device: a phone and a laptop are separate.

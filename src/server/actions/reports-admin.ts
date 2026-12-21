@@ -176,7 +176,21 @@ export async function changeStatus(input: unknown) {
       // After the event's insert: the photo goes on the report's newest status event, this one.
       if (input.photoId) await attachCompletionPhoto(db, w, actor, report.id, input.photoId);
 
-      notify(db, w, [report.reporterId, ...followers], "report.status", report.id, { to: input.to, ...(closing ? { reason: input.closureReason } : {}) }, actor.id);
+      // The public note and the completion photo travel with it: they are what the reporter wants to know.
+      notify(
+        db,
+        w,
+        [report.reporterId, ...followers],
+        "report.status",
+        report.id,
+        {
+          to: input.to,
+          ...(closing ? { reason: input.closureReason } : {}),
+          ...(input.note ? { note: input.note } : {}),
+          ...(input.photoId ? { photo: true } : {}),
+        },
+        actor.id,
+      );
     });
     return {};
   });

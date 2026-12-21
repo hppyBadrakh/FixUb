@@ -6,6 +6,11 @@ import type { Bi, Lang, Priority, ReportStatus, Role } from "@/lib/types";
 
 type NotificationLike = Pick<AppNotification, "type" | "reportId" | "reportRef" | "ownReport" | "data">;
 
+/** How much of a staff note a notification quotes; the report page has all of it. */
+const NOTE_CHARS = 120;
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
 /**
  * The sentence for one notification. `organizationName` finds an organization by slug, for
  * "assigned to …"; without a match the text says "an organization".
@@ -17,7 +22,10 @@ export function notificationText(n: NotificationLike, lang: Lang, organizationNa
   switch (n.type) {
     case "report.status": {
       const status = STATUS_META[n.data.to as ReportStatus];
-      return status ? t(`${what}: ${status.label.mn.toLowerCase()}`, `${what} is now: ${status.label.en.toLowerCase()}`) : what;
+      const moved = status ? t(`${what}: ${status.label.mn.toLowerCase()}`, `${what} is now: ${status.label.en.toLowerCase()}`) : what;
+      const note = typeof n.data.note === "string" && n.data.note ? ` — “${clip(n.data.note, NOTE_CHARS)}”` : "";
+      const photo = n.data.photo ? t(" · засварын зураг хавсаргасан", " · with a photo of the repair") : "";
+      return moved + note + photo;
     }
     case "report.reviewed": {
       const priority = PRIORITY_META[n.data.priority as Priority];
@@ -32,8 +40,14 @@ export function notificationText(n: NotificationLike, lang: Lang, organizationNa
         ? t(`${what}-г ${org ? org.mn : "байгууллага"}-д хуваарилалаа`, `${what} was assigned to ${org ? org.en : "an organization"}`)
         : t(`${ref} танай байгууллагад хуваарилагдлаа`, `${ref} was assigned to your organization`);
     }
+    case "report.confirmed": {
+      const total = typeof n.data.total === "number" ? n.data.total : 1;
+      return total > 1
+        ? t(`${what}: өөр ${total} иргэн мөн энэ асуудлыг харсан байна`, `${what}: ${total} other people saw this problem too`)
+        : t(`${what}: өөр нэг иргэн мөн энэ асуудлыг харсан байна`, `${what}: someone else saw this problem too`);
+    }
     case "report.disputed":
-      return t(`${ref}: иргэд засаагүй хэвээр гэж хариулж байна`, `${ref}: citizens say it is still broken`);
+      return t(`${what}: иргэд засаагүй хэвээр гэж хариулж байна`, `${what}: citizens say it is still broken`);
     case "report.hidden":
       return n.data.automatic
         ? t(`${what} хэд хэдэн хүн мэдэгдсэн тул хянагч шалгах хүртэл нуугдлаа`, `${what} was hidden until a moderator reviews it, because several people flagged it`)

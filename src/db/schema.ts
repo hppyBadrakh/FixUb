@@ -547,7 +547,7 @@ export const notifications = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    /** 'report.status', 'report.assigned', 'report.disputed', 'report.hidden', 'report.restored'. */
+    /** A `NotificationType` (src/lib/api/types.ts): 'report.status', 'report.confirmed', … */
     type: text("type").notNull(),
     reportId: text("report_id").references(() => reports.id, { onDelete: "cascade" }),
     /** What the text needs besides the report, e.g. `{ to: "resolved" }`. Never another person's identity. */
